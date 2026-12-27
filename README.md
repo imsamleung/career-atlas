@@ -11,6 +11,7 @@ Career Atlas runs locally. Bring your own experience, without a required employe
 | 查閱、寫履歷、準備網站 | [工作流程](#workflow) · [輸出及披露規則](docs/standard.md#outputs) |
 | 升級舊庫、排查提示、還原選材 | [維護與復原指南](docs/maintenance.md) |
 | 測試程式、查詢 SQLite | [開發及查詢指南](docs/development.md) |
+| 了解 Atlas 如何逐步獨立於 Career Vault | [獨立產品方案](docs/standalone.md)（提案，尚未實作） |
 
 <a id="start"></a>
 ## 首次使用 · Quick start

@@ -81,7 +81,13 @@ describe('Career Vault v1 documentation', () => {
     expect(() => requireValid(new Library(dir))).toThrow('verified_sentence')
   })
   it('keeps local guide links inside the standalone app', () => {
-    for (const path of ['README.md', 'docs/standard.md', 'docs/development.md', 'docs/maintenance.md']) {
+    for (const path of [
+      'README.md',
+      'docs/standard.md',
+      'docs/development.md',
+      'docs/maintenance.md',
+      'docs/standalone.md',
+    ]) {
       const guidePath = join(appRoot, path)
       const source = readFileSync(guidePath, 'utf8')
       for (const [, link] of source.matchAll(/\]\(([^)]+)\)/g)) {
