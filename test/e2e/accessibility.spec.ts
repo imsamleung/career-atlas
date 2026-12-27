@@ -1,0 +1,96 @@
+import { expect, test, type Page } from '@playwright/test'
+import axe from 'axe-core'
+declare global {
+  interface Window {
+    axe: typeof axe
+  }
+}
+
+// The scanner runs only inside a Playwright page served with fictional data.
+// Keep manual checks for zoom, focus, print and assistive technology as well.
+async function check(page: Page, state: string) {
+  if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(axe.source)
+  const issues = await page.evaluate(async () => {
+    await document.fonts.ready
+    const { violations } = await window.axe.run(document, {
+      runOnly: {
+        type: 'tag',
+        values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'],
+      },
+      resultTypes: ['violations'],
+    })
+    return violations.map(({ id, nodes }) => ({
+      id,
+      failures: nodes.map((item) => ({ target: item.target, reason: item.failureSummary })),
+    }))
+  })
+  expect.soft(issues, state).toEqual([])
+}
+
+// axe marks some single characters as incomplete. These two controls have
+// opaque sRGB surfaces, so verify their actual colors without rounding.
+test('單位數計數及矩陣空格符號在實際底色上清晰可辨', async ({ page }) => {
+  for (const [name, selector, surface] of [
+    ['overview', '.count', '.count'],
+    ['skills', '.matrix-null', 'td'],
+  ]) {
+    await page.goto('/#' + name)
+    const mark = page.locator(selector).first()
+    const ratio = await mark.evaluate((el, surface) => {
+      function luminance(color: string) {
+        if (!color.startsWith('rgb(')) throw new Error('Expected an opaque sRGB color')
+        const [r, g, b] = color.match(/\d+/g)!.map((v) => {
+          const channel = Number(v) / 255
+          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+      }
+      const bg = luminance(getComputedStyle(el.closest(surface)!).backgroundColor)
+      const fg = luminance(getComputedStyle(el).color)
+      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+    }, surface)
+    expect(ratio, selector).toBeGreaterThanOrEqual(4.5)
+  }
+  await expect(page.getByRole('cell', { name: '尚未關聯' }).first()).toBeAttached()
+})
+
+test('各頁、搜尋、詳情和變更提示的自動無障礙檢查', async ({ page, isMobile }) => {
+  for (const name of [
+    'overview',
+    'timeline',
+    'projects',
+    'skills',
+    'evidence',
+    'portfolio',
+    'quality',
+    'capture',
+    'builder',
+  ]) {
+    await page.goto('/#' + name)
+    await expect(page.locator('main.' + name + ' h1').first()).toBeVisible()
+    await check(page, name)
+  }
+  const toggle = page.getByRole('button', { name: /移除 EV11 · Documented the booking rules/ })
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await toggle.click()
+  await expect(page.locator('.review-note')).toBeVisible()
+  await check(page, 'omitted summary')
+  if (isMobile) {
+    await page.getByRole('button', { name: '預覽', exact: true }).click()
+    await check(page, 'mobile preview')
+  }
+  await page.getByRole('button', { name: '搜尋全部紀錄' }).click()
+  const search = page.getByRole('searchbox', { name: '全庫搜尋' })
+  await search.fill('LS6')
+  await check(page, 'search')
+  await search.press('Enter')
+  await expect(page.locator('dialog blockquote')).toBeVisible()
+  await check(page, 'claim details')
+  await page.keyboard.press('Escape')
+  await page.goto('/#capture')
+  await page.locator('.entry-kinds').getByRole('button', { name: '求職方向' }).click()
+  await page.locator('#entry-title').fill('Example Manager')
+  await page.locator('#entry-summary').fill('Two\nlines')
+  await expect(page.locator('#entry-summary')).toHaveAttribute('aria-invalid', 'true')
+  await check(page, 'target with validation errors')
+})

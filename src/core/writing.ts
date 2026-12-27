@@ -12,7 +12,9 @@ import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { stringify } from 'yaml'
 import { markdownPaths, parseRecord, splitMarkdown, template } from './reader.ts'
-import type { Library } from './library.ts'
+import { Library } from './library.ts'
+import { resumeData } from './selection.ts'
+import { compose } from '../shared/compose.ts'
 import { codePattern, DataError, ensure, slug } from './schema.ts'
 import { createIndex } from './index.ts'
 import type { Format } from '../shared/model.ts'
@@ -133,10 +135,14 @@ export function newProject(db: Library, rid: string, code: string, purpose: stri
 }
 
 export function manifest(db: Library, key: string, format: Format, ids: string[], date = new Date()) {
-  const ref = db.history.cleanSourceRevision()
+  const current = new Library(db.root, 'application')
+  const ref = current.history.cleanSourceRevision(current.applicationRecords.map((doc) => doc.path))
+  ensure(current.sourceStamp === db.sourceStamp, '來源變更，請重新載入後核對選句。')
+  compose(resumeData(current), format, key, ids)
   const day = new Intl.DateTimeFormat('sv-SE', { timeZone: db.vault.timezone }).format(date)
   const prefix = `${key}-${format}-${day}`
-  const versions = (existsSync(join(db.root, '08-cv')) ? readdirSync(join(db.root, '08-cv')) : [])
+  const local = existsSync(join(db.root, '08-cv')) ? readdirSync(join(db.root, '08-cv')) : []
+  const versions = [...local, ...current.history.editionNames(prefix)]
     .filter((f) => f.startsWith(prefix + '-v'))
     .map((f) => Number(f.match(/-v(\d+)\.md$/)?.[1] ?? 0))
   const number = 'v' + String(Math.max(0, ...versions) + 1).padStart(2, '0')
@@ -161,6 +167,7 @@ export function manifest(db: Library, key: string, format: Format, ids: string[]
   const text = markdown(data, '# ' + title)
   const parsed = parseRecord(text, path)
   ensure(parsed.type === 'cv-version', '履歷清單格式錯誤')
-  db.history.edition(parsed)
+  current.history.edition(parsed)
+  ensure(current.history.head() === ref, '來源版本已變更，請重新載入後核對選句。')
   return { path, text }
 }

@@ -4,8 +4,10 @@ import { dirname, join } from 'node:path'
 import { parseDocument } from 'yaml'
 import { z } from 'zod'
 import { deliveryLabels, engagements } from '../shared/model.ts'
+import { textIssue } from '../shared/entry.ts'
 import { createIndex } from './index.ts'
 import { Library } from './library.ts'
+import { overlaps } from './validation.ts'
 import { read, type Candidate } from './reader.ts'
 import {
   DataError,
@@ -22,13 +24,14 @@ import {
 import { availableCode, markdown, saveIndex } from './writing.ts'
 
 const key = z.string().max(80).regex(slug)
-const text = z
-  .string()
-  .trim()
-  .min(1)
-  .max(800)
-  .regex(/^[^\r\n|<>]+$/)
-  .refine((s) => !s.includes(']('))
+const entryText = (field: string) =>
+  z
+    .string()
+    .min(1)
+    .max(800)
+    .refine((s) => !textIssue(field, s) && !!s.trim())
+    .transform((s) => s.replace(/\r\n?/g, '\n').trim())
+const text = entryText('sentence')
 const title = z
   .string()
   .trim()
@@ -50,6 +53,7 @@ export const entrySchema = z.discriminatedUnion('kind', [
     title,
     start: month,
     end: month.nullable(),
+    close: z.strictObject({ role: key, end: month }).optional(),
     engagement: z.enum(Object.keys(engagements) as (keyof typeof engagements)[]).optional(),
     code: code.optional(),
     ...first,
@@ -66,7 +70,7 @@ export const entrySchema = z.discriminatedUnion('kind', [
     start: month.optional(),
     end: month.optional(),
     responsibility: title.optional(),
-    contribution: text.optional(),
+    contribution: entryText('contribution').optional(),
     ...first,
   }),
   z.strictObject({
@@ -92,7 +96,7 @@ export const entrySchema = z.discriminatedUnion('kind', [
     key,
     title,
     claim: z.string().regex(bulletPattern),
-    note: text,
+    note: entryText('note'),
   }),
   z.strictObject({
     kind: z.literal('position'),
@@ -101,7 +105,7 @@ export const entrySchema = z.discriminatedUnion('kind', [
     primary: ids,
     extra: ids.default([]),
     alternatives: ids.default([]),
-    summary: text.optional(),
+    summary: entryText('summary').optional(),
   }),
   z.strictObject({
     kind: z.literal('website'),
@@ -109,8 +113,8 @@ export const entrySchema = z.discriminatedUnion('kind', [
     title,
     project: key,
     claims: ids,
-    description: text,
-    body: text,
+    description: entryText('description'),
+    body: entryText('body'),
   }),
 ])
 export type Entry = z.input<typeof entrySchema>
@@ -121,8 +125,37 @@ export function parseEntry(input: unknown): Accepted {
   const result = entrySchema.safeParse(input)
   if (!result.success) {
     const field = result.error.issues[0]?.path[0]
-    const name = typeof field === 'string' && /^[a-z]+$/.test(field) ? '（' + field + '）' : ''
-    throw new DataError('請核對欄位' + name + '。鍵使用小寫英數與連字號，代號用大寫英文字母，文字限單行。')
+    const labels: Record<string, string> = {
+      code: '原句前綴或項目代號',
+      company: '僱主鍵',
+      employer: '僱主名稱',
+      key: '檔名鍵',
+      purpose: '用途鍵',
+      title: '名稱或職銜',
+      role: '任職',
+      start: '開始月份',
+      end: '結束月份',
+      close: '原職位及結束月份',
+      note: '支持的範圍及限制',
+      contribution: '實際分工與成果',
+      sentence: '履歷原句',
+      summary: '英文簡介',
+      body: '匿名案例正文',
+      description: '單句摘要',
+      primary: '首選原句',
+      claims: '對應原句',
+      anonymous: '履歷項目標題',
+      group: '技能分類',
+      name: '技能名稱',
+      qualification: '學位或資格',
+    }
+    const name = typeof field === 'string' && Object.hasOwn(labels, field) ? labels[field] : '輸入欄位'
+    const value =
+      typeof field === 'string' && input && typeof input === 'object'
+        ? (input as Record<string, unknown>)[field]
+        : undefined
+    const issue = typeof field === 'string' && typeof value === 'string' ? textIssue(field, value) : ''
+    throw new DataError('請核對' + name + '。' + (issue || '檢查必填內容、月份及鍵的格式。'))
   }
   return result.data
 }
@@ -222,6 +255,25 @@ function recordJob(db: Library, entry: Extract<Accepted, { kind: 'job' }>) {
     existing ? '僱主鍵已存在，請選擇原有僱主或更改鍵。' : '請輸入僱主名稱。',
   )
   ensure(!entry.end || entry.start <= entry.end, '任職結束月份早於開始月份。')
+  const previous = entry.close && db.roles.get(entry.close.role)
+  if (entry.close) {
+    ensure(previous?.employer === existing && previous?.ongoing, '只可結束同一僱主的在職職位。')
+    ensure(
+      !previous.start_date || entry.close.end >= previous.start_date.slice(0, 7),
+      '原職位結束月份早於開始月份。',
+    )
+  }
+  ensure(
+    !existing?.roles.some(
+      (r) =>
+        normalized(r.title) === normalized(entry.title) &&
+        (r.engagement ?? null) === (entry.engagement ?? null) &&
+        r.start_date?.slice(0, 7) === entry.start &&
+        (r.end_date?.slice(0, 7) ?? null) === entry.end &&
+        !!r.ongoing === !entry.end,
+    ),
+    '同一僱主已有相同職稱、任期及聘用形式，請沿用原有職位。',
+  )
   const stem = 'role-' + entry.company + '-'
   let ordinal = (existing?.roles.length ?? 0) + 1
   while (db.roles.has(stem + String(ordinal).padStart(2, '0'))) ordinal++
@@ -257,7 +309,20 @@ function recordJob(db: Library, entry: Extract<Accepted, { kind: 'job' }>) {
       summary,
       row ? appendClaim('', row) : '',
     )
+  if (previous && entry.close) summary.push(`結束原職位 · ${previous.title} · ${entry.close.end}`)
+  for (const other of existing.roles) {
+    const period = other.id === entry.close?.role ? { ...other, end_date: entry.close.end } : other
+    if (overlaps(role, period))
+      summary.push(
+        `任期重疊 · ${other.title}（${other.start_date ?? '未提供'} – ${period.end_date ?? '至今'}），請確認是兼任或交接。`,
+      )
+  }
   return updateRecord(db, existing, [existing.title, ...summary], (header, body) => {
+    if (entry.close) {
+      const index = existing.roles.findIndex((r) => r.id === entry.close!.role)
+      header.setIn(['roles', index, 'end_date'], entry.close.end)
+      header.setIn(['roles', index, 'ongoing'], false)
+    }
     // Adding a second role must never detach the original role's implicit claims.
     const refs = { ...existing.bullet_role_ids }
     if (existing.roles.length === 1) for (const c of db.forWork(existing)) refs[c.id] = existing.roles[0].id
@@ -292,7 +357,7 @@ function recordClaim(db: Library, entry: Extract<Accepted, { kind: 'claim' }>) {
           !entry.skills.some((s) => work.context_skill_ids.includes(s)),
           '背景技能不可用作本人的直接能力。',
         )
-        const more = entry.skills.filter((s) => !work.skill_ids.includes(s) && !job.skill_ids.includes(s))
+        const more = entry.skills.filter((s) => !work.skill_ids.includes(s))
         if (more.length) header.set('skill_ids', [...work.skill_ids, ...more])
       } else {
         const more = entry.skills.filter((s) => !job.skill_ids.includes(s))
@@ -472,11 +537,13 @@ function build(db: Library, e: Accepted): Change {
 export function prepare(db: Library, input: unknown) {
   ensure(db.scope === 'dashboard', '新增紀錄須經私人工作區驗證。')
   const entry = parseEntry(input)
+  if (entry.kind === 'website') ensure(!db.siteIssue, db.siteIssue ?? '請先修復網站案例')
   const edit = build(db, entry)
   const target = join(db.root, edit.path)
   if (edit.previous === undefined)
     ensure(!lstatSync(target, { throwIfNoEntry: false }), '相同檔案已存在，請沿用原有資料或改用其他鍵。')
   const candidate = new Library(db.root, 'dashboard', edit)
+  ensure(db.siteIssue || !candidate.siteIssue, candidate.siteIssue ?? '網站案例未通過核對')
   for (const [key, claim] of db.claims) {
     const next = candidate.claims.get(key)
     ensure(
@@ -499,7 +566,9 @@ export function saveEntry(db: Library, input: unknown, expected: string) {
   const dir = dirname(target)
   const index = join(db.root, 'INDEX.md')
   const canRefresh =
-    !existsSync(index) || read(db.root, 'INDEX.md').replace(/\r\n/g, '\n') === createIndex(db)
+    !db.siteIssue &&
+    !candidate.siteIssue &&
+    (!existsSync(index) || read(db.root, 'INDEX.md').replace(/\r\n/g, '\n') === createIndex(db))
   const temp = join(dir, '.atlas-' + randomUUID() + '.tmp')
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -528,5 +597,6 @@ export function saveEntry(db: Library, input: unknown, expected: string) {
       /* The new source is already safely stored. Report index repair separately. */
     }
   }
-  return { path: edit.path, indexed }
+  const claimId = [...candidate.claims.keys()].find((id) => !db.claims.has(id))
+  return { path: edit.path, indexed, claimId }
 }

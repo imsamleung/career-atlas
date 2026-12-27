@@ -56,7 +56,7 @@ function populate(sql: DatabaseSync, source: Library) {
   for (const p of source.projects.values()) {
     project(p.code, p.cv_title, p.delivery_status, p.start_date, p.end_date, p.status)
     for (const id of roleIds(p)) stage(p.code, ids.get(id)!, p.cv_titles_by_role[id] ?? p.cv_title)
-    for (const key of p.skill_ids) projectSkill(p.code, key, 'direct')
+    for (const key of source.projectSkills(p)) projectSkill(p.code, key, 'direct')
     for (const key of p.context_skill_ids) projectSkill(p.code, key, 'context')
   }
   const academicSkill = rows('academic_skills', 3)
@@ -83,10 +83,10 @@ function populate(sql: DatabaseSync, source: Library) {
     evidence(
       i + 1,
       source.records.get(item.subject_id)!.type,
-      item.evidence_status,
+      source.evidenceLevel(item),
       item.status,
       item.reviewed_on ?? null,
-      item.verified_on ?? null,
+      source.evidenceLevel(item) === 'verified' ? (item.verified_on ?? null) : null,
     )
     for (const id of item.bullet_ids) reference(id, i + 1)
   }

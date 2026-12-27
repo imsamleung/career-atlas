@@ -263,6 +263,42 @@ describe('Private record intake', () => {
 })
 
 describe('可核對的經歷與私隱界線', () => {
+  it('私人分工和佐證可分段，拒絕插入 Markdown 標題、連結及多行原句', () => {
+    const { root, read } = blank()
+    add(root, job)
+    const notes = 'Organised workshops.\r\n\r\nCounted public sessions.'
+    const source = add(root, { ...project, contribution: notes })
+    expect(read(source)).toContain('Organised workshops.\n\nCounted public sessions.')
+    const proof = add(root, { kind: 'evidence', key: 'sessions', claim: 'FT1', title: 'Report', note: notes })
+    expect(read(proof)).toContain('Organised workshops.\n\nCounted public sessions.')
+    for (const note of [
+      'First line.\n# Heading',
+      'First line.\n## CV bullets',
+      '[label](path)',
+      'First line.\n| row |',
+    ]) {
+      expect(() =>
+        prepare(library(root), { kind: 'evidence', key: 'next', title: 'Next', claim: 'FT1', note }),
+      ).toThrow('支持的範圍及限制')
+    }
+    expect(() =>
+      prepare(library(root), { kind: 'claim', role, code: 'WR', sentence: 'Line one.\nLine two.' }),
+    ).toThrow('只限單行')
+  })
+  it('在項目建立後新增原句也會保存直接使用的職位技能', () => {
+    const { root } = blank()
+    add(root, { kind: 'skill', key: 'outreach', group: 'Events', name: 'Outreach' })
+    add(root, { ...job, skills: ['outreach'] })
+    add(root, project)
+    add(root, {
+      kind: 'claim',
+      project: 'project-ft',
+      role,
+      sentence: 'Ran the information desk.',
+      skills: ['outreach'],
+    })
+    expect(library(root).projects.get('FT')?.skill_ids).toEqual(['outreach'])
+  })
   it('支援跨地區的常見聯絡格式，仍保留正常的任期及技術版本', () => {
     for (const text of [
       '+1 (415) 555-0199',
@@ -388,6 +424,7 @@ describe('可核對的經歷與私隱界線', () => {
         'measurement:',
         '  bullet_id: FT1',
         '  value: "18%"',
+        '  verified_sentence: "Raised participation by 18%."',
         '  basis: "Twelve matched sessions in two seasons."',
       ].join('\n'),
     )
@@ -400,6 +437,8 @@ describe('可核對的經歷與私隱界線', () => {
       verified.replace('evidence_status: verified', 'evidence_status: corroborated'),
       verified.replace('bullet_id: FT1', 'bullet_id: WR1'),
       verified.replace('18%', 'fake'),
+      verified.replace('18%', '19%'),
+      verified.replace(/ {2}verified_sentence: .+/, ''),
       verified.replace(/ {2}basis: .+/, ''),
     ]) {
       write(proof, broken)

@@ -2,11 +2,14 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DataError, ensure, type Doc } from './schema.ts'
-import { splitMarkdown } from './reader.ts'
+import { read, splitMarkdown, table } from './reader.ts'
 import { manifestName } from './format.ts'
-import { sourceFolders } from './layout.ts'
+import { includesRecord, sourceFolders } from './layout.ts'
 
 export function git(root: string, ...args: string[]) {
+  return runGit(root, args).toString('utf8')
+}
+function runGit(root: string, args: string[], input?: string) {
   // Shells and Git hooks may point to a different worktree or staging area.
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
   for (const key of [
@@ -23,8 +26,9 @@ export function git(root: string, ...args: string[]) {
   try {
     return execFileSync('git', args, {
       cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
+      input,
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       env,
     })
   } catch {
@@ -39,6 +43,7 @@ export class History {
   private readonly mounted: boolean
   private hasHead?: boolean
   private readonly prefixes = new Map<string, string>()
+  private readonly revisions = new Map<string, string>()
   private trees = new Map<string, string[]>()
   private files = new Map<string, string>()
   constructor(root: string) {
@@ -93,21 +98,47 @@ export class History {
     }
     return this.prefixes.get(ref)!
   }
-  cleanSourceRevision() {
-    const changes = this.command(
-      'status',
-      '--porcelain',
-      '--untracked-files=all',
-      '--',
-      ...[manifestName, ...sourceFolders].map((p) => (this.mounted ? 'vault/' : '') + p),
-    )
+  cleanSourceRevision(inputs: string[]) {
+    const ref = this.command('rev-parse', 'HEAD').trim()
+    const prefix = this.prefix(ref)
+    const sources = [manifestName, ...sourceFolders].map((p) => prefix + p)
+    const changes = this.command('status', '--porcelain', '--untracked-files=all', '--', ...sources)
     ensure(!changes, '須先提交來源變更才能鎖定選材版本')
-    return this.command('rev-parse', 'HEAD').trim()
+    // Git status omits ignored files. Verify the complete application input
+    // set and exact bytes without opening contact records or staging files.
+    const register = '00-governance/decisions.md'
+    const required = new Set([manifestName, ...inputs])
+    if (existsSync(join(this.root, register))) required.add(register)
+    const tree = this.command('ls-tree', '-r', '-z', '--name-only', ref, '--', ...sources)
+      .split('\0')
+      .filter(Boolean)
+      .map((path) => path.slice(prefix.length))
+    const tracked = new Set(
+      tree.filter(
+        (path) =>
+          path === manifestName ||
+          path === register ||
+          (!path.startsWith('00-governance/') &&
+            path.endsWith('.md') &&
+            !path.split('/').some((s) => s.startsWith('.')) &&
+            includesRecord('application', path)),
+      ),
+    )
+    for (const path of required)
+      ensure(tracked.has(path), `${path} 未收錄在來源版本，請檢查忽略規則及私隱後再決定是否提交`)
+    for (const path of tracked) ensure(required.has(path), `${path} 的來源變更尚未同步，請核對工作目錄`)
+    this.prefetch([...required].map((path) => ({ ref, path })))
+    for (const path of required)
+      ensure(
+        this.file(ref, path) === read(this.root, path),
+        `${path} 與來源版本不同，請核對未提交內容及換行格式`,
+      )
+    return ref
   }
   previouslyUsed(code: string) {
     if (!this.versioned) return ''
     const lower = code.toLowerCase()
-    const reserved = `^((code:[[:space:]]*["']?${code}|id:[[:space:]]*["']?project-${lower})["']?([[:space:]]*(#.*)?)$|(-|[|])[[:space:]]+[*][*]${code}[0-9]+[*][*])`
+    const reserved = `^[[:space:]]*((code:[[:space:]]*["']?${code}|id:[[:space:]]*["']?project-${lower})["']?([[:space:]]*(#.*)?)$|(-|[|])[[:space:]]*[*][*]${code}[0-9]+[*][*])`
     const prefixes = ['vault/', '']
     const paths = prefixes.map((prefix) => `:(glob)${prefix}03-projects/*/${lower}-*.md`)
     const sources = prefixes.flatMap((prefix) => [prefix + '02-employment', prefix + '03-projects'])
@@ -125,6 +156,14 @@ export class History {
         ...sources,
       ).trim()
     )
+  }
+  editionNames(prefix: string) {
+    const paths = ['08-cv/', 'vault/08-cv/'].map((folder) => ':(glob)' + folder + prefix + '-v*.md')
+    const history = this.command('log', '--all', '--format=', '--name-only', '-z', '--', ...paths)
+    return history
+      .split('\0')
+      .filter(Boolean)
+      .map((file) => basename(file))
   }
   nextClaim(prefix: string, active: string[]) {
     ensure(/^[A-Z]+$/.test(prefix), '原句前綴無效')
@@ -159,7 +198,39 @@ export class History {
   }
   revision(value: string) {
     ensure(/^[a-f0-9]{7,40}$/.test(value), '請使用已提交的版本號')
-    return this.command('rev-parse', '--verify', value + '^{commit}').trim()
+    if (!this.revisions.has(value))
+      this.revisions.set(value, this.command('rev-parse', '--verify', value + '^{commit}').trim())
+    return this.revisions.get(value)!
+  }
+  head() {
+    return this.command('rev-parse', '--verify', 'HEAD^{commit}').trim()
+  }
+  // Batch only immutable, explicitly selected blobs for this Library. Byte
+  // lengths are from Git, so non-ASCII text and embedded newlines are safe.
+  prefetch(files: { ref: string; path: string }[]) {
+    const objects = [
+      ...new Set(
+        files.map(({ ref, path }) => {
+          ensure(/^[0-9a-f]{40}$/.test(ref) && !/[\r\n\0]/.test(path), '無效歷史檔案')
+          return ref + ':' + this.prefix(ref) + path
+        }),
+      ),
+    ].filter((key) => !this.files.has(key))
+    if (!objects.length) return
+    const result = runGit(this.repository, ['cat-file', '--batch'], objects.join('\n') + '\n')
+    let offset = 0
+    for (const key of objects) {
+      const end = result.indexOf(10, offset)
+      ensure(end >= 0, 'Git 批次讀取不完整')
+      const header = result.toString('utf8', offset, end)
+      offset = end + 1
+      if (header.endsWith(' missing')) continue
+      const row = /^[0-9a-f]+ blob (\d+)$/.exec(header)
+      ensure(row && result[offset + Number(row[1])] === 10, 'Git 來源並非完整檔案')
+      const size = Number(row[1])
+      this.files.set(key, result.toString('utf8', offset, offset + size))
+      offset += size + 1
+    }
   }
   paths(ref: string) {
     if (!this.trees.has(ref)) {
@@ -185,7 +256,7 @@ export class History {
     return this.trees.get(ref)!
   }
   file(ref: string, path: string) {
-    if (ref === 'HEAD') ref = this.command('rev-parse', 'HEAD').trim()
+    if (ref === 'HEAD') ref = this.head()
     const object = ref + ':' + this.prefix(ref) + path
     if (!this.files.has(object)) this.files.set(object, this.command('show', object))
     return this.files.get(object)!
@@ -203,16 +274,44 @@ export class History {
   }
   edition(record: Doc<'cv-version'>) {
     const ref = this.revision(record.source_revision)
+    const first = this.command(
+      'log',
+      '--reverse',
+      '--no-renames',
+      '--diff-filter=A',
+      '--format=%H',
+      'HEAD',
+      '--',
+      record.path,
+      'vault/' + record.path,
+    ).split('\n')[0]
+    if (first) {
+      const saved = splitMarkdown(this.file(first, record.path), record.path).fields
+      const locked = ['id', 'position_id', 'selected_on', 'source_revision', 'format', 'bullet_ids'] as const
+      ensure(
+        locked.every((key) => JSON.stringify(record[key]) === JSON.stringify(saved[key])),
+        `${record.path} 已提交的歷史選材不可改寫，請另建版本`,
+      )
+    }
     let found = false
     const claims = new Set<string>()
-    for (const path of this.paths(ref)) {
+    const paths = this.paths(ref)
+    this.prefetch(paths.map((path) => ({ ref, path })))
+    for (const path of paths) {
       const { fields, body } = splitMarkdown(this.file(ref, path), path)
       if (fields.type === 'positioning') {
         if (fields.id === record.position_id) found = true
         continue
       }
       const section = body.split(/^## CV bullets[ \t]*$/m)[1]?.split(/^## /m)[0] ?? ''
-      for (const m of section.matchAll(/^(?:-|\|) \*\*([A-Z]+\d+)\*\*/gm)) claims.add(m[1])
+      const rows = /^\s*\|/m.test(section)
+        ? table({ path, body }, 'CV bullets').map(([label]) => label)
+        : [...section.matchAll(/^[ \t]*-[ \t]+(\*\*[A-Z]+\d+\*\*)/gm)].map((m) => m[1])
+      for (const label of rows) {
+        const id = /^\*\*([A-Z]+\d+)\*\*$/.exec(label)?.[1]
+        ensure(id && !claims.has(id), `${path} 歷史原句代號無效或重複，請核對版本`)
+        claims.add(id)
+      }
     }
     ensure(
       found && record.bullet_ids.length && record.bullet_ids.every((id) => claims.has(id)),

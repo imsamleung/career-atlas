@@ -12,13 +12,13 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { defaults, type Format, type Snapshot } from '../../src/shared/model.ts'
+import { type Format, type Snapshot } from '../../src/shared/model.ts'
+import { preset, reconcile, type Choice } from './choices.ts'
 import {
   AtlasContext,
   pages,
   personBadge,
   request,
-  type Choice,
   type IntakeKind,
   type Page,
   type Panel,
@@ -27,7 +27,7 @@ import {
 import { Overview, Timeline } from './Overview.tsx'
 import { Projects, Skills, Evidence, Portfolio, Quality } from './Catalog.tsx'
 import { Inspector } from './Inspector.tsx'
-import { Capture, NextStep } from './Capture.tsx'
+import { Capture, NextStep, positionDraft, type CaptureDraft } from './Capture.tsx'
 import { Builder } from './Builder.tsx'
 import logo from './atlas.svg'
 import './style.css'
@@ -96,10 +96,14 @@ function App() {
   const [data, setData] = useState<Snapshot | null>(null)
   // The most recent selection comes first. Drafts stay in this tab's memory only.
   const [drafts, setDrafts] = useState<Choice[]>([])
+  const [stale, pauseOutput] = useState('')
+  const [allClaims, showAllClaims] = useState(false)
   const choice = drafts[0]
   const [page, setPage] = useState<Page>(locationPage)
   const [input, setInput] = useState<{ kind: IntakeKind; ids: string[] }>({ kind: 'job', ids: [] })
+  const [forms, setForms] = useState<Partial<Record<IntakeKind, CaptureDraft>>>({})
   const currentVault = useRef('')
+  const latestRead = useRef(0)
   const [stack, setStack] = useState<Panel[]>([])
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
@@ -113,30 +117,27 @@ function App() {
     timeout.current = window.setTimeout(() => setNotice(''), 2800)
   }, [])
   const reload = useCallback(async () => {
+    const read = ++latestRead.current
     setBusy(true)
     try {
       const next = await request<Snapshot>('data')
-      const first = next.positions.find((p) => p.key === next.defaultPosition) ?? next.positions[0]
-      const switched = currentVault.current !== next.vaultTag
-      currentVault.current = next.vaultTag
-      if (switched) setInput({ kind: 'job', ids: [] })
-      setDrafts((previous) => {
-        const retained = switched
-          ? []
-          : previous.filter(
-              (item) =>
-                next.positions.some((p) => p.key === item.key) &&
-                item.ids.every((id) => next.claims.some((c) => c.id === id)),
-            )
-        return retained.length
-          ? retained
-          : [{ key: first?.key ?? '', format: 'resume', ids: first ? defaults(first, 'resume') : [] }]
-      })
+      if (latestRead.current !== read) return false
+      const vault = next.vaultKey + '/' + next.vaultTag
+      const switched = currentVault.current !== vault
+      currentVault.current = vault
+      if (switched) {
+        setInput({ kind: 'job', ids: [] })
+        setForms({})
+        showAllClaims(false)
+      }
+      setDrafts((previous) => reconcile(switched ? [] : previous, next))
+      pauseOutput('')
       setStack([])
       setError('')
       setData(next)
       return true
     } catch (e) {
+      if (latestRead.current !== read) return false
       setError(
         e instanceof TypeError
           ? '未能連接本機服務，請確認 npm start 仍在運行。'
@@ -146,7 +147,7 @@ function App() {
       )
       return false
     } finally {
-      setBusy(false)
+      if (latestRead.current === read) setBusy(false)
     }
   }, [])
   useEffect(() => {
@@ -155,7 +156,8 @@ function App() {
   const inspect = useCallback((type: PanelType, id = '') => {
     setStack((s) => [...s.filter((p) => !(type === p.type && id === p.id)).slice(-9), { type, id }])
   }, [])
-  function go(target: Page) {
+  function go(target: Page, all = false) {
+    showAllClaims(all)
     menu.current?.close()
     setStack([])
     window.location.hash = target
@@ -212,11 +214,11 @@ function App() {
     const p = data.positions.find((p) => p.key === key)
     if (!p) return
     const saved = !reset && drafts.find((d) => d.key === key && d.format === format)
-    setChoice(saved || { key, format, ids: defaults(p, format) })
+    setChoice(saved || preset(p, format))
   }
-  const builder = (key?: string) => {
+  const builder = (key?: string, all = false) => {
     if (key) selectVersion(key, choice.format)
-    go('builder')
+    go('builder', all)
   }
   const navigation = <Navigation page={page} data={data} go={go} close={() => menu.current?.close()} />
   const screens = {
@@ -225,9 +227,27 @@ function App() {
     projects: <Projects />,
     skills: <Skills />,
     evidence: <Evidence />,
-    builder: data.positions.length ? <Builder key={data.stamp} /> : <NextStep />,
+    builder: data.positions.length ? <Builder key={data.stamp} all={allClaims} /> : <NextStep />,
     capture: (
-      <Capture kind={input.kind} initial={input.ids} key={input.kind + data.vaultTag} refresh={reload} />
+      <Capture
+        kind={input.kind}
+        initial={input.ids}
+        key={input.kind + data.vaultKey + data.vaultTag}
+        refresh={reload}
+        drafts={forms}
+        update={(value) => {
+          setForms((old) => {
+            if (!value && old[input.kind] !== forms[input.kind]) return old
+            const next = { ...old }
+            if (value) next[input.kind] = value
+            else delete next[input.kind]
+            return next
+          })
+          setInput((previous) =>
+            previous === input && previous.ids.length ? { kind: input.kind, ids: [] } : previous,
+          )
+        }}
+      />
     ),
     portfolio: <Portfolio />,
     quality: <Quality />,
@@ -237,11 +257,18 @@ function App() {
       value={{
         data,
         choice,
+        stale,
+        pauseOutput,
         setChoice,
         selectVersion,
         builder,
         capture: (kind, ids = []) => {
-          setInput({ kind, ids })
+          // A selection brought in from the builder is already a draft, even
+          // before the first keystroke. Never overwrite one in progress.
+          if (kind === 'position' && ids.length && !forms.position) {
+            setForms((old) => ({ ...old, position: positionDraft(ids) }))
+            setInput({ kind, ids: [] })
+          } else setInput({ kind, ids })
           go('capture')
         },
         go,

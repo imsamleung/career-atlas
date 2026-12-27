@@ -3,10 +3,13 @@ import { unlinkSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { Library } from '../src/core/library.ts'
 import { snapshot } from '../src/core/snapshot.ts'
+import { requireValid } from '../src/core/checks.ts'
+import { resumeData } from '../src/core/selection.ts'
+import { compose } from '../src/shared/compose.ts'
 import { git } from '../src/core/history.ts'
 import { template } from '../src/core/reader.ts'
 import { release, siteBundle } from '../src/core/disclosure.ts'
-import { newProject, manifest } from '../src/core/writing.ts'
+import { newProject, manifest, saveIndex } from '../src/core/writing.ts'
 import { fixture } from './fixture.ts'
 
 const source = '03-projects/north/ls-title-search.md'
@@ -28,14 +31,58 @@ describe('本機版本與網站審批', () => {
     const project = '03-projects/old-title.md'
     const employer = '02-employment/old-role.md'
     write(project, '---\ncode: "ZA"\n---\n')
-    write(employer, '| **ZB1** | Example | — |\n')
+    write(
+      employer,
+      '| **ZB1** | Example | — |\n|**ZC1**|Example|—|\n  |   **ZD1** | Example | — |\n- **ZE1** Example',
+    )
     commit()
     for (const path of [project, employer]) unlinkSync(join(dir, path))
     commit()
     const db = new Library(dir)
-    for (const code of ['ZA', 'ZB'])
+    for (const code of ['ZA', 'ZB', 'ZC', 'ZD', 'ZE'])
       expect(() => newProject(db, 'role-haven-intern', code, 'portal')).toThrow('曾用於')
     expect(newProject(db, 'role-haven-intern', 'ZBC', 'portal')).toMatch(/zbc-portal.md$/)
+  })
+  it('忽略規則不能令證據在還原時消失，也不會自動加入私密資料', () => {
+    const { dir, write, commit } = fixture()
+    git(dir, 'init', '-q')
+    write('.gitignore', '06-evidence/ls-search-performance.md\n01-profile/contact.md\n')
+    commit()
+    const save = () => manifest(new Library(dir, 'application'), 'system-analyst', 'resume', ['LS6'])
+    expect(git(dir, 'status', '--porcelain')).toBe('')
+    expect(save).toThrow('ls-search-performance.md 未收錄')
+    expect(git(dir, 'ls-files', '--', '06-evidence/ls-search-performance.md', '01-profile/contact.md')).toBe(
+      '',
+    )
+    write('.gitignore', '01-profile/contact.md\n')
+    commit()
+    expect(save().text).toContain('LS6')
+  })
+  it('緊貼或留白的表格可由乾淨副本還原，既有版本不能換成其他有效原句', () => {
+    const { dir, write, edit, commit } = fixture()
+    git(dir, 'init', '-q')
+    edit(source, '| **LS6** |', '  |**LS6**|')
+    edit(source, '| **LS7** |', '|    **LS7**    |')
+    const ref = commit()
+    const db = new Library(dir, 'application')
+    const target = 'system-analyst'
+    const ids = ['LS6', 'LS7']
+    const saved = manifest(db, target, 'resume', ids)
+    expect(() => manifest(db, target, 'resume', ['EV4', 'EV7'])).toThrow('擇一')
+    write(saved.path, saved.text)
+    commit()
+    const restored = join(fixture().dir, 'copy')
+    git(dir, 'clone', '-q', '--no-local', dir, restored)
+    const copy = new Library(restored)
+    const selection = copy.one('cv-version')
+    expect(selection.source_revision).toBe(ref)
+    expect(compose(resumeData(copy), selection.format, target, selection.bullet_ids)).toEqual(
+      compose(resumeData(db), 'resume', target, ids),
+    )
+    edit(saved.path, '- LS7', '- LS8')
+    expect(() => new Library(dir)).toThrow('不可改寫')
+    commit()
+    expect(() => new Library(dir)).toThrow('不可改寫')
   })
   it('來源搬檔前後都可按固定 ID 追溯', () => {
     const { dir, commit, read, write } = fixture()
@@ -77,15 +124,44 @@ describe('本機版本與網站審批', () => {
     edit(first.path, '- LS6', '- ZZ99')
     expect(() => new Library(dir)).toThrow('歷史')
   })
+  it('刪除已提交的清單後不重用舊版號，並繼續讀取舊式條列原句', () => {
+    const { dir, read, write, commit } = fixture()
+    git(dir, 'init', '-q')
+    const original = read(source)
+    write(
+      source,
+      original.replace(/## CV bullets[\s\S]*/, '## CV bullets\n\n- **LS6** Search performance.\n'),
+    )
+    const legacy = commit()
+    write(source, original)
+    commit()
+    const create = () =>
+      manifest(
+        new Library(dir, 'application'),
+        'system-analyst',
+        'resume',
+        ['LS6'],
+        new Date('2026-12-26T19:00:00Z'),
+      )
+    const first = create()
+    write(first.path, first.text.replace(/source_revision: [0-9a-f]+/, 'source_revision: ' + legacy))
+    commit()
+    expect(new Library(dir).one('cv-version').source_revision).toBe(legacy)
+    unlinkSync(join(dir, first.path))
+    commit()
+    expect(create().path).toBe(first.path.replace('v01', 'v02'))
+  })
   it('只輸出送審文字、批准資料及原始來源均符合的網站案例', () => {
     const { dir, write, read, commit } = fixture()
     git(dir, 'init', '-q')
     const ref = commit()
-    const draft = template(dir, 'website-project')
-      .replace('slug: replace', 'slug: example')
-      .replace('project-xx', 'project-ls')
-      .replace('bullet_ids: []', 'bullet_ids: [LS6]')
-      .replace('source_revision: null', 'source_revision: ' + ref)
+    const draft =
+      template(dir, 'website-project')
+        .replace('slug: replace', 'slug: example')
+        .replace('project-xx', 'project-ls')
+        .replace('bullet_ids: []', 'bullet_ids: [LS6]')
+        .replace('source_revision: null', 'source_revision: ' + ref) +
+      '\n\nAnonymous work.\nAdditional context.\n'
     const get = () => release(new Library(dir, 'site'), 'example')
     const bundle = () => siteBundle(new Library(dir, 'site'))
     const view = () => snapshot(new Library(dir, 'dashboard'))
@@ -106,20 +182,33 @@ describe('本機版本與網站審批', () => {
       .replace('reviewed_revision: null', 'reviewed_revision: ' + review)
     write(site, approved)
     expect(get).toThrow('未提交')
+    expect(() => requireValid(new Library(dir))).toThrow('未提交')
     expect(bundle).toThrow('未提交')
     expect(state()).toMatchObject({ ready: false, current: true, issue: expect.stringContaining('未提交') })
     expect(view().health[0].ok).toBe(false)
+    saveIndex(new Library(dir))
     commit()
+    expect(requireValid(new Library(dir))).toContain('通過')
     expect(Object.keys(get())).toEqual(['slug', 'title', 'description', 'featured', 'body'])
+    expect(get().body).toContain('Anonymous work.\nAdditional context.')
     expect(JSON.stringify(get())).not.toContain(ref)
     expect(bundle()).toEqual({ version: 1, projects: [get()] })
     expect(state()).toMatchObject({ ready: true, current: true })
+    write(site, approved.replaceAll('\n', '\r\n'))
+    expect(bundle).toThrow('換行格式')
+    expect(state()?.ready).toBe(false)
+    expect(() => requireValid(new Library(dir))).toThrow('換行格式')
+    write(site, approved)
     expect(JSON.stringify(bundle())).not.toMatch(
       /\.md|project-ls|LS6|public-review|private_terms|source_revision/,
     )
     for (const leak of [
       'Pebble',
       'North Archive',
+      'North\nArchive',
+      'North \r\n  Archive',
+      'Peb\nble',
+      'North\u200b Archive',
       'private@example.invalid',
       'https://example.invalid',
       'LS6',
@@ -143,5 +232,13 @@ describe('本機版本與網站審批', () => {
       issue: expect.stringContaining('上游資料'),
     })
     expect(() => new Library(dir)).toThrow('上游資料')
+    write(source, read(source).replace('\nUpdated source\n', ''))
+    write(site, draft)
+    saveIndex(new Library(dir))
+    commit()
+    expect(get).toThrow('未獲公開批准')
+    expect(bundle().projects).toEqual([])
+    expect(state()?.ready).toBe(false)
+    expect(requireValid(new Library(dir))).toContain('通過')
   })
 })

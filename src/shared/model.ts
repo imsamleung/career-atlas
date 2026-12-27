@@ -129,6 +129,8 @@ export interface Snapshot extends ResumeData {
   location: 'demo' | 'external' | 'selected'
   defaultPosition: string | null
   vaultTag: string
+  vaultKey: string
+  siteIssue?: string
   hasSiteGuide?: boolean
   versioned: boolean
   guides: (Reference & { claims: string[] })[]

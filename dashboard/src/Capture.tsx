@@ -15,7 +15,8 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { Entry } from '../../src/core/intake.ts'
-import { deliveryLabels, engagements, months } from '../../src/shared/model.ts'
+import { deliveryLabels, engagements, months, type Snapshot } from '../../src/shared/model.ts'
+import { allowsParagraphs, textIssue } from '../../src/shared/entry.ts'
 import { includes, request, useAtlas, type IntakeKind, type Page } from './context.ts'
 import { FileRef, Heading, TextSearch } from './ui.tsx'
 import './capture.css'
@@ -72,9 +73,45 @@ const options: Record<Kind, { title: string; description: string; icon: LucideIc
   },
 }
 type Tier = 'primary' | 'extra' | 'alternative'
-type Result = { path: string; indexed: boolean }
+type Result = { path: string; indexed: boolean; claimId?: string; key?: string }
 type Preview = { path: string; summary: string[]; update: boolean; digest: string }
 type Values = Record<string, string>
+export interface CaptureDraft {
+  values: Values
+  skills: string[]
+  selected: Record<string, Tier>
+}
+export function positionDraft(ids: string[]): CaptureDraft {
+  return {
+    values: {},
+    skills: [],
+    selected: Object.fromEntries(ids.map((id) => [id, 'primary' as const])),
+  }
+}
+
+function suggest(field: string, kind: Kind, values: Values) {
+  const source =
+    kind === 'project'
+      ? values.anonymous
+      : kind === 'job' && field === 'company'
+        ? values.employer
+        : values.title
+  const words =
+    source
+      ?.normalize('NFKD')
+      .replace(/\p{M}/gu, '')
+      .toLowerCase()
+      .match(/[a-z0-9]+/g) ?? []
+  if (field === 'code') {
+    const initials = words
+      .map((word) => word[0])
+      .join('')
+      .replace(/\d/g, '')
+    const prefix = initials.length > 1 ? initials : words.join('').replace(/\d/g, '').slice(0, 2)
+    return prefix.length >= 2 ? prefix.slice(0, 12).toUpperCase() : ''
+  }
+  return words.join('-').slice(0, 80).replace(/-$/, '')
+}
 const split = (text: string) =>
   text
     .split(/[,，]/)
@@ -95,6 +132,7 @@ function formEntry(kind: Kind, v: Values, skills: string[], selected: Record<str
         title,
         start: v.start,
         end: v.current ? null : v.end,
+        close: v.existing && v.previousRole ? { role: v.previousRole, end: v.previousEnd } : undefined,
         engagement: (v.engagement as keyof typeof engagements) || undefined,
         code: sentence ? code : undefined,
         sentence,
@@ -193,25 +231,35 @@ export function Capture({
   kind,
   initial,
   refresh,
+  drafts,
+  update,
 }: {
   kind: Kind
   initial: string[]
   refresh: () => Promise<boolean>
+  drafts: Partial<Record<Kind, CaptureDraft>>
+  update: (value?: CaptureDraft) => void
 }) {
   const { data, capture, go, builder } = useAtlas()
-  const [values, setValues] = useState<Values>({ role: data.jobs[0]?.id ?? '', project: '', existing: '' })
-  const [skills, setSkills] = useState<string[]>([])
-  const [selected, setSelected] = useState<Record<string, Tier>>(() =>
-    Object.fromEntries(initial.map((id) => [id, 'primary' as const])),
-  )
+  const form: CaptureDraft = drafts[kind] ?? {
+    values: { role: data.jobs[0]?.id ?? '', project: '', existing: '' },
+    skills: [],
+    selected: {},
+  }
+  const { values, skills, selected } = form
+  const dirty = !!drafts[kind]
+  const [discarding, askDiscard] = useState(false)
   const [query, setQuery] = useState('')
-  const [preview, setPreview] = useState<Preview | null>(null)
+  // Never retain a write authorization across navigation or a fresh read.
+  const [checked, setPreview] = useState<(Preview & { from: Snapshot }) | null>(null)
+  const preview = checked?.from === data ? checked : null
   const [confirmed, confirm] = useState(false)
   const [receipt, setReceipt] = useState<Result | null>(null)
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
   const meta = options[kind]
   const companies = [...new Map(data.jobs.map((j) => [j.employerId.slice('employer-'.length), j.company]))]
+  const ongoing = data.jobs.filter((job) => job.employerId === 'employer-' + values.existing && job.ongoing)
   const projects = data.projects.filter((p) => kind === 'website' || p.roleIds.includes(values.role))
   const current = data.jobs.find((j) => j.id === values.role)
   const target = projects.find((p) => p.id === values.project)
@@ -228,13 +276,30 @@ export function Capture({
   const matching = (...parts: string[]) => includes(query, ...parts)
   const selectedIds = Object.keys(selected)
 
+  function reset() {
+    update()
+    askDiscard(false)
+    setPreview(null)
+    setReceipt(null)
+    setQuery('')
+    confirm(false)
+    warn('')
+  }
   function set(name: string, value: string) {
-    setValues((previous) => ({ ...previous, [name]: value, ...(name === 'role' ? { project: '' } : {}) }))
-    if (name === 'project' || name === 'role') {
-      setSelected({})
-      setSkills([])
-      setQuery('')
-    }
+    const changed = name === 'project' || name === 'role'
+    update({
+      ...form,
+      values: {
+        ...values,
+        [name]: value,
+        ...(name === 'role' ? { project: '' } : {}),
+        ...(name === 'existing' ? { previousRole: '', previousEnd: '' } : {}),
+        ...(name === 'previousRole' ? { previousEnd: '' } : {}),
+      },
+      ...(changed ? { selected: {}, skills: [] } : {}),
+    })
+    if (changed) setQuery('')
+    askDiscard(false)
     warn('')
   }
   function field(
@@ -243,8 +308,20 @@ export function Capture({
     placeholder = '',
     opts: { type?: string; hint?: string; optional?: boolean; wide?: boolean; pattern?: string } = {},
   ) {
+    const area = opts.type === 'area'
+    const issue = area && values[name] ? textIssue(name, values[name]) : undefined
+    const hint = [opts.hint, area ? (allowsParagraphs(name) ? '可分段，限純文字。' : '只限單行。') : '']
+      .filter(Boolean)
+      .join(' ')
+    const suggestion = opts.pattern && !values[name] ? suggest(name, kind, values) : ''
+    const taken =
+      name === 'code' &&
+      (data.projects.some((p) => p.code === suggestion) ||
+        data.claims.some((c) => c.id.match(/^[A-Z]+/)?.[0] === suggestion))
     const common = {
       id: 'entry-' + name,
+      'aria-invalid': issue ? true : undefined,
+      'aria-describedby': issue ? 'issue-' + name : hint ? 'hint-' + name : undefined,
       value: values[name] ?? '',
       onChange: (event: { target: { value: string } }) =>
         set(name, name === 'code' ? event.target.value.toUpperCase() : event.target.value),
@@ -264,7 +341,17 @@ export function Capture({
         ) : (
           <input {...common} type={opts.type ?? 'text'} pattern={opts.pattern} />
         )}
-        {opts.hint && <small>{opts.hint}</small>}
+        {hint && <small id={'hint-' + name}>{hint}</small>}
+        {issue && (
+          <small className="entry-issue" role="alert" id={'issue-' + name}>
+            {label} · {issue}
+          </small>
+        )}
+        {suggestion && !taken && (
+          <button type="button" className="entry-suggestion" onClick={() => set(name, suggestion)}>
+            採用建議 · {suggestion}
+          </button>
+        )}
       </div>
     )
   }
@@ -324,13 +411,18 @@ export function Capture({
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (busy || (preview && !confirmed)) return
+    const invalid = event.currentTarget.querySelector<HTMLElement>('[aria-invalid=true]')
+    if (invalid) {
+      invalid.focus()
+      return
+    }
     warn('')
     wait(true)
     try {
       const entry = formEntry(kind, values, skills, selected)
       const params = { entry, stamp: data.stamp }
       if (!preview) {
-        setPreview(await request<Preview>('records/preview', params))
+        setPreview({ ...(await request<Preview>('records/preview', params)), from: data })
         confirm(false)
       } else {
         const saved = await request<Result>('records/save', {
@@ -338,11 +430,18 @@ export function Capture({
           confirmed: true,
           digest: preview.digest,
         })
-        setReceipt(saved)
+        setReceipt({ ...saved, key: values.key })
+        setPreview(null)
+        confirm(false)
+        update()
         await refresh()
       }
       window.scrollTo(0, 0)
     } catch (e) {
+      if (preview) {
+        setPreview(null)
+        confirm(false)
+      }
       warn(e instanceof Error ? e.message : '未能處理這份紀錄。')
     } finally {
       wait(false)
@@ -352,11 +451,11 @@ export function Capture({
     const next = { ...selected }
     if (!value) delete next[id]
     else next[id] = value as Tier
-    setSelected(next)
+    update({ ...form, selected: next })
   }
   function visit() {
-    if (kind === 'position') builder(values.key)
-    else if (kind === 'claim' && !data.positions.length) capture('position')
+    if (kind === 'position') builder(receipt?.key)
+    else if (receipt?.claimId && !data.positions.length) capture('position', [receipt.claimId])
     else go(meta.page)
   }
 
@@ -366,7 +465,13 @@ export function Capture({
       <div className="capture-grid">
         <section className="panel entry-kinds" aria-label="紀錄類型">
           {Object.entries(options).map(([k, { title, icon: Icon }]) => (
-            <button key={k} aria-pressed={kind === k} disabled={busy} onClick={() => capture(k as Kind)}>
+            <button
+              key={k}
+              aria-pressed={kind === k}
+              disabled={busy}
+              data-dirty={!!drafts[k as Kind]}
+              onClick={() => capture(k as Kind)}
+            >
               <Icon size={17} />
               {title}
             </button>
@@ -383,30 +488,23 @@ export function Capture({
             </p>
             <FileRef path={receipt.path} />
             <div className="action-row">
-              <button className="btn primary" onClick={visit}>
+              <button className="btn primary" onClick={visit} disabled={busy}>
                 {kind === 'position'
                   ? '預覽履歷'
-                  : kind === 'claim' && !data.positions.length
+                  : receipt.claimId && !data.positions.length
                     ? '建立求職方向'
                     : '查看紀錄'}
                 <ArrowRight size={15} />
               </button>
-              <button
-                className="btn"
-                onClick={() => {
-                  setValues({ role: data.jobs[0]?.id ?? '', project: '', existing: '' })
-                  setPreview(null)
-                  setReceipt(null)
-                  setSkills([])
-                  setSelected({})
-                  setQuery('')
-                  confirm(false)
-                }}
-              >
+              <button className="btn" disabled={busy} onClick={reset}>
                 繼續新增
               </button>
             </div>
           </section>
+        ) : kind === 'website' && data.siteIssue ? (
+          <div className="panel entry-sheet" role="alert">
+            請先修復網站案例再新增草稿。{data.siteIssue}
+          </div>
         ) : blocked ? (
           <section className="panel entry-sheet">
             <h2>先新增{options[blocked].title}</h2>
@@ -429,6 +527,46 @@ export function Capture({
               </div>
               <span className="entry-step">{preview ? '2 / 2' : '1 / 2'}</span>
             </div>
+            {!preview && (
+              <div className="draft-status">
+                <span>
+                  {discarding
+                    ? '清除後無法還原。'
+                    : (dirty ? '未儲存' : '分頁暫存') + ' · 重新整理或關閉後清除。'}
+                </span>
+                {discarding ? (
+                  <>
+                    <button type="button" className="btn" onClick={() => askDiscard(false)}>
+                      保留
+                    </button>
+                    <button type="button" className="btn" disabled={busy} onClick={reset}>
+                      確認清除
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn quiet"
+                    disabled={busy || !dirty}
+                    onClick={() => askDiscard(true)}
+                  >
+                    清除草稿
+                  </button>
+                )}
+              </div>
+            )}
+            {initial.length > 0 && drafts[kind] && !preview && (
+              <div className="draft-status">
+                <span>已保留此方向的未儲存選句。</span>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => update({ ...form, selected: positionDraft(initial).selected })}
+                >
+                  改用帶入的 {initial.length} 句
+                </button>
+              </div>
+            )}
             {preview ? (
               <div className="change-review">
                 <div className="change-target">
@@ -469,6 +607,11 @@ export function Capture({
                       Object.entries(engagements).map(([k, v]) => [k, v[1]]),
                       '一般任職',
                     )}
+                    {values.engagement === 'self-employed' && (
+                      <small className="wide">
+                        自僱業務可沿用本人姓名。公開案例仍須隱去姓名、商號及客戶名稱。
+                      </small>
+                    )}
                     {field('start', '開始月份', '', { type: 'month' })}
                     {!values.current && field('end', '結束月份', '', { type: 'month' })}
                     <label className="entry-check wide">
@@ -479,6 +622,18 @@ export function Capture({
                       />
                       仍在職
                     </label>
+                    {ongoing.length > 0 && (
+                      <>
+                        {select(
+                          'previousRole',
+                          '同一僱主的在職職位',
+                          ongoing.map((j) => [j.id, '結束 ' + j.title + ' · ' + months(j)]),
+                          '保留所有在職職位',
+                        )}
+                        {values.previousRole && field('previousEnd', '原職位結束月份', '', { type: 'month' })}
+                        <small className="wide">如屬晉升或調職，可指定前職結束月份。兼任時保留原職位。</small>
+                      </>
+                    )}
                   </>
                 )}
                 {kind === 'project' && (
@@ -569,11 +724,12 @@ export function Capture({
                                 key={s.id}
                                 aria-pressed={skills.includes(s.id)}
                                 onClick={() =>
-                                  setSkills(
-                                    skills.includes(s.id)
+                                  update({
+                                    ...form,
+                                    skills: skills.includes(s.id)
                                       ? skills.filter((id) => id !== s.id)
                                       : [...skills, s.id],
-                                  )
+                                  })
                                 }
                               >
                                 {s.name}

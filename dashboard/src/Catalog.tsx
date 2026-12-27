@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type FocusEvent } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -155,6 +155,31 @@ export function Projects() {
   )
 }
 
+// Native tab scrolling can leave a focused button behind either sticky header.
+// Use the actual header sizes, including at high zoom or with long skill names.
+function revealCell(event: FocusEvent<HTMLDivElement>) {
+  const wrap = event.currentTarget
+  const target = event.target
+  if (!(target instanceof HTMLButtonElement)) return
+  requestAnimationFrame(() => {
+    if (document.activeElement !== target) return
+    const corner = wrap.querySelector('thead th')?.getBoundingClientRect()
+    if (!corner) return
+    const bounds = wrap.getBoundingClientRect()
+    const button = target.getBoundingClientRect()
+    if (!target.closest('th:first-child')) {
+      if (button.left < corner.right + 3) wrap.scrollLeft += button.left - corner.right - 3
+      else if (button.right > bounds.left + wrap.clientWidth - 3)
+        wrap.scrollLeft += button.right - bounds.left - wrap.clientWidth + 3
+    }
+    if (!target.closest('thead')) {
+      if (button.top < corner.bottom + 1) wrap.scrollTop += button.top - corner.bottom - 1
+      else if (button.bottom > bounds.top + wrap.clientHeight - 18)
+        wrap.scrollTop += button.bottom - bounds.top - wrap.clientHeight + 18
+    }
+  })
+}
+
 export function Skills() {
   const { data, inspect, capture } = useAtlas()
   const [query, search] = useState('')
@@ -237,8 +262,8 @@ export function Skills() {
           <span>數字為相關任職、學業項目及原句數量</span>
         </div>
         {rows.length ? (
-          <div className="matrix-wrap">
-            <table className="matrix">
+          <div className="matrix-wrap" onFocusCapture={revealCell}>
+            <table className="matrix" aria-label="技能與項目實作、背景及原句數量">
               <thead>
                 <tr>
                   <th>技能</th>
@@ -268,13 +293,15 @@ export function Skills() {
                         background = p.background.includes(s.id)
                       const label = s.name + ' · ' + p.code + ' · ' + (direct ? '實作' : '背景')
                       return (
-                        <td key={p.id}>
+                        <td key={p.id} aria-label={direct || background ? undefined : '尚未關聯'}>
                           {direct || background ? (
                             <button aria-label={label} title={p.title} onClick={() => inspect('skill', s.id)}>
                               <i className={'matrix-mark ' + (direct ? 'direct' : 'context')} />
                             </button>
                           ) : (
-                            <span className="matrix-null">·</span>
+                            <span className="matrix-null" aria-hidden="true">
+                              ·
+                            </span>
                           )}
                         </td>
                       )
@@ -351,48 +378,57 @@ export function Evidence() {
   )
 }
 export function Portfolio() {
-  const { data, inspect, capture } = useAtlas()
+  const { data, inspect, capture, reload, busy } = useAtlas()
   const approved = data.sites.filter((p) => p.ready)
   return (
     <>
       <Heading title="網站案例" description="每個案例獨立審批。只可匯出已批准、來源一致的匿名內容。">
-        <button className="btn primary" onClick={() => capture('website')}>
+        <button className="btn primary" disabled={!!data.siteIssue} onClick={() => capture('website')}>
           <Plus size={16} />
           新增私人草稿
         </button>
       </Heading>
-      <section className="panel">
-        <div className="panel-head">
-          <h2>展示清單</h2>
-          <span className="muted">
-            {approved.length} / {data.sites.length} 可匯出
-          </span>
+      {data.siteIssue ? (
+        <div role="alert" className="alert review-choice">
+          <span>網站案例暫停讀取及匯出。{data.siteIssue}。請修正檔案後重新檢查。履歷仍可使用。</span>
+          <button className="btn" onClick={reload} disabled={busy}>
+            重新檢查
+          </button>
         </div>
-        <div className="inner-links sites">
-          {!data.sites.length && <Empty>尚未建立網站案例。先在工作項目加入可匿名展示的原句。</Empty>}
-          {data.sites.map((site) => (
-            <button className="detail-link" key={site.slug} onClick={() => inspect('website', site.slug)}>
-              <span className="mini-icon shade-0">
-                {site.ready ? <Globe size={18} /> : <LockKeyhole size={18} />}
-              </span>
-              <span>
-                {site.title}
-                <small>/projects/{site.slug}/</small>
-              </span>
-              <Badge dot tone={site.ready ? 'green' : site.visibility !== 'private' ? 'amber' : 'muted'}>
-                {site.visibility === 'public'
-                  ? site.ready
-                    ? '已批准'
-                    : '暫停匯出'
-                  : site.visibility === 'public-review'
-                    ? '送審中'
-                    : '私人草稿'}
-              </Badge>
-              <ChevronRight size={16} />
-            </button>
-          ))}
-        </div>
-      </section>
+      ) : (
+        <section className="panel">
+          <div className="panel-head">
+            <h2>展示清單</h2>
+            <span className="muted">
+              {approved.length} / {data.sites.length} 可匯出
+            </span>
+          </div>
+          <div className="inner-links sites">
+            {!data.sites.length && <Empty>尚未建立網站案例。先在工作項目加入可匿名展示的原句。</Empty>}
+            {data.sites.map((site) => (
+              <button className="detail-link" key={site.slug} onClick={() => inspect('website', site.slug)}>
+                <span className="mini-icon shade-0">
+                  {site.ready ? <Globe size={18} /> : <LockKeyhole size={18} />}
+                </span>
+                <span>
+                  {site.title}
+                  <small>/projects/{site.slug}/</small>
+                </span>
+                <Badge dot tone={site.ready ? 'green' : site.visibility !== 'private' ? 'amber' : 'muted'}>
+                  {site.visibility === 'public'
+                    ? site.ready
+                      ? '已批准'
+                      : '暫停匯出'
+                    : site.visibility === 'public-review'
+                      ? '送審中'
+                      : '私人草稿'}
+                </Badge>
+                <ChevronRight size={16} />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       <section className="panel guide">
         <h2>
           <ShieldCheck size={18} />

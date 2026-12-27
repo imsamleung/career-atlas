@@ -10,6 +10,7 @@ import { saveIndex } from '../src/core/writing.ts'
 import { compose } from '../src/shared/compose.ts'
 import { standard } from '../src/core/format.ts'
 import { siteBundle } from '../src/core/disclosure.ts'
+import { fixture } from './fixture.ts'
 
 const guide = readFileSync(join(appRoot, 'docs/standard.md'), 'utf8')
 
@@ -50,8 +51,37 @@ describe('Career Vault v1 documentation', () => {
     expect(sample.version).toBe(1)
     expect(Object.keys(sample.projects[0])).toEqual(['slug', 'title', 'description', 'featured', 'body'])
   })
+  it('uses the documented measured result only with the exact reviewed wording', () => {
+    const { dir, read, write, edit } = fixture()
+    const evidence = guide.split('<a id="evidence"></a>')[1].split('```yaml\n')[1].split('\n```')[0]
+    const source = '03-projects/north/ls-title-search.md'
+    const path = '06-evidence/ls-search-performance.md'
+    edit(
+      '00-governance/decisions.md',
+      '`sample-source` | Fictional source |',
+      '`sample-source` | Fictional source |\n| `archive` | Workshop records |',
+    )
+    edit(
+      source,
+      'Improved title search by batching database reads.',
+      'Raised participation by {{measurement}}.',
+    )
+    write(
+      path,
+      read(path).replace(
+        /subject_id:[\s\S]*?\n---/,
+        evidence.replaceAll('WA1', 'LS6').replace('project-wa', 'project-ls') + '\n---',
+      ),
+    )
+    const result = compose(resumeData(new Library(dir, 'application')), 'resume', 'system-analyst')
+    expect(result.packet.experience[0].projects.flatMap((p) => p.bullets)).toContain(
+      'Raised participation by 18%.',
+    )
+    edit(source, 'Raised participation', 'Raised revenue')
+    expect(() => requireValid(new Library(dir))).toThrow('verified_sentence')
+  })
   it('keeps local guide links inside the standalone app', () => {
-    for (const path of ['README.md', 'docs/standard.md', 'docs/development.md']) {
+    for (const path of ['README.md', 'docs/standard.md', 'docs/development.md', 'docs/maintenance.md']) {
       const guidePath = join(appRoot, path)
       const source = readFileSync(guidePath, 'utf8')
       for (const [, link] of source.matchAll(/\]\(([^)]+)\)/g)) {

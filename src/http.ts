@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { DataError, ensure, report, slug, bulletPattern } from './core/schema.ts'
 import { Library } from './core/library.ts'
 import { snapshot } from './core/snapshot.ts'
+import { resumeData } from './core/selection.ts'
 import { release } from './core/disclosure.ts'
 import { prepare, saveEntry } from './core/intake.ts'
 import { manifest } from './core/writing.ts'
@@ -104,7 +105,7 @@ export function dashboardServer(root: string, location: Snapshot['location'] = '
         const input = await parseRequest(req, intakeRequest)
         ensure(readVault(root).id === vaultId, '經歷庫已變更，請重新連接。')
         const db = new Library(root, 'dashboard')
-        ensure(snapshot(db, location).stamp === input.stamp, '資料已更新，請重新載入後核對。')
+        ensure(db.sourceStamp === input.stamp, '資料已更新，請重新載入後核對。')
         if (url === '/api/records/preview') return reply(res, 200, prepare(db, input.entry).preview)
         ensure(input.confirmed && input.digest, '請先預覽並確認內容。')
         return reply(res, 201, saveEntry(db, input.entry, input.digest))
@@ -112,10 +113,9 @@ export function dashboardServer(root: string, location: Snapshot['location'] = '
       if (url === '/api/export' && req.method === 'POST') {
         const input = await parseRequest(req, exportRequest)
         ensure(readVault(root).id === vaultId, '經歷庫已變更，請重新連接。')
-        const db = new Library(root, 'dashboard')
-        const data = snapshot(db, location)
-        ensure(input.stamp === data.stamp, '資料已更新，請重新載入後核對選句。')
-        const { packet, ids } = compose(data, input.format, input.key, input.ids)
+        const db = new Library(root, 'application')
+        ensure(input.stamp === db.sourceStamp, '資料已更新，請重新載入後核對選句。')
+        const { packet, ids } = compose(resumeData(db), input.format, input.key, input.ids)
         if (input.output === 'manifest') {
           const file = manifest(db, input.key, input.format, ids)
           return reply(res, 200, { filename: file.path.split('/').at(-1), text: file.text })

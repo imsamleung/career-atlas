@@ -7,6 +7,61 @@ export function validatePeriod(record: { start_date: string | null; end_date: st
   const { start_date: start, end_date: end } = record
   ensure(!start || !end || end >= start.slice(0, end.length), `${path} 起訖日期倒置`)
 }
+
+type Period = { start_date: string | null; end_date: string | null }
+// A month denotes any day of that month. Unknown bounds stay open. Work in
+// UTC days so adjacent calendar months join even across DST and leap years.
+function day(value: string | null, upper: boolean) {
+  if (!value) return upper ? Infinity : -Infinity
+  const date = new Date(value + (value.length === 7 ? '-01' : '') + 'T00:00:00Z')
+  if (upper && value.length === 7) date.setUTCMonth(date.getUTCMonth() + 1, 0)
+  return date.getTime() / 86400000
+}
+export function overlaps(a: Period, b: Period) {
+  return (
+    day(a.start_date, false) <= day(b.end_date, true) && day(b.start_date, false) <= day(a.end_date, true)
+  )
+}
+function checkParticipation(project: Doc<'project'>, jobs: Period[]) {
+  const ranges = jobs
+    .map((r) => ({ start: day(r.start_date, false), end: day(r.end_date, true) }))
+    .sort((a, b) => a.start - b.start)
+  const windows: typeof ranges = []
+  for (const range of ranges) {
+    const last = windows.at(-1)
+    if (last && range.start <= last.end + 1) last.end = Math.max(last.end, range.end)
+    else windows.push(range)
+  }
+  const path = project.path
+  for (const phase of [project, project.core_phase]) {
+    if (!phase) continue
+    validatePeriod(phase, path)
+    const dates = [phase.start_date, phase.end_date].filter((d): d is string => !!d)
+    for (const date of dates) {
+      ensure(day(date, true) >= windows[0].start, `${path} 參與早於任期`)
+      ensure(day(date, false) <= windows.at(-1)!.end, `${path} 參與晚於任期`)
+    }
+    ensure(
+      windows.some((w) => dates.every((date) => day(date, true) >= w.start && day(date, false) <= w.end)),
+      `${path} 參與日期落在或跨越任期空檔，請核對分工與日期`,
+    )
+  }
+  ensure(
+    jobs.every((job) => overlaps(job, project)),
+    `${path} 參與日期與所屬職位沒有重疊，請核對原句歸屬`,
+  )
+  const core = project.core_phase
+  if (core)
+    ensure(
+      [core.start_date, core.end_date].every(
+        (date) =>
+          !date ||
+          (day(date, true) >= day(project.start_date, false) &&
+            day(date, false) <= day(project.end_date, true)),
+      ),
+      `${path} 核心階段超出參與日期`,
+    )
+}
 export function validateProject(db: Library, p: Doc<'project'>) {
   const path = p.path
   const roles = roleIds(p).map((id) => db.roles.get(id))
@@ -26,14 +81,10 @@ export function validateProject(db: Library, p: Doc<'project'>) {
       (!(p.launch_date || p.approximate_launch_month) || p.delivery_status === 'fully-launched'),
     `${path} 上線狀態與日期不符`,
   )
-  if (p.core_phase) validatePeriod(p.core_phase, path)
-  const start = roles.map((r) => r!.start_date)
-  const end = roles.map((r) => r!.end_date)
-  for (const date of [p.start_date, p.end_date, p.core_phase?.start_date, p.core_phase?.end_date]) {
-    if (!date) continue
-    ensure(!start.every(Boolean) || date.slice(0, 7) >= start.sort()[0]!.slice(0, 7), `${path} 參與早於任期`)
-    ensure(!end.every(Boolean) || date.slice(0, 7) <= end.sort().at(-1)!.slice(0, 7), `${path} 參與晚於任期`)
-  }
+  checkParticipation(
+    p,
+    roles.map((r) => r!),
+  )
 }
 
 function validateReview(db: Library, record: Doc<'achievement' | 'project'>) {
@@ -41,6 +92,11 @@ function validateReview(db: Library, record: Doc<'achievement' | 'project'>) {
   const review = db.record(ref, 'git-review')
   if (record.type === 'achievement' && db.records.get(record.evidence_ref ?? '')?.type === 'git-review') {
     ensure(ref === record.evidence_ref, `${record.path} 證據與核對版本不同`)
+    if (['verified', 'corroborated'].includes(record.evidence_status))
+      ensure(
+        review.status === 'user-confirmed' && !review.gaps.length,
+        `${record.path} 核對報告尚未確認或有待辦`,
+      )
   }
   const subject = record.type === 'achievement' ? db.records.get(record.subject_id) : record
   const parts = review.body.split(`<a id="${anchor}"></a>`)
@@ -69,27 +125,19 @@ function validateEvidence(db: Library, d: Doc<'achievement'>) {
     `${d.path} 原句與證據歸屬不符`,
   )
   ensure((d.evidence_status === 'verified') === !!d.verified_on, `${d.path} 核實狀態與日期不符`)
-  if (d.evidence_ref || ['verified', 'corroborated'].includes(d.evidence_status)) {
+  const verified = ['verified', 'corroborated'].includes(d.evidence_status)
+  if (d.evidence_ref || verified) {
+    const gitSource = db.records.get(d.evidence_ref ?? '')?.type === 'git-review'
+    if (gitSource && verified) ensure(d.git_review, `${d.path} 須以 git_review 指向同一份核對報告的相關段落`)
+    ensure(!verified || d.evidence_ref !== 'owner', `${d.path} 本人陳述不足以用作獨立佐證`)
     ensure(
-      !['verified', 'corroborated'].includes(d.evidence_status) || d.evidence_ref !== 'owner',
-      `${d.path} 本人陳述不足以用作獨立佐證`,
-    )
-    ensure(
-      d.evidence_ref &&
-        (db.register.sources.includes(d.evidence_ref) ||
-          db.records.get(d.evidence_ref)?.type === 'git-review'),
+      d.evidence_ref && (db.register.sources.includes(d.evidence_ref) || gitSource),
       `${d.path} 缺少有效證據來源`,
     )
   }
   ensure(d.evidence_status !== 'disputed' || d.gaps.length > 0, `${d.path} 爭議須有未決事項`)
   if (d.measurement) {
-    ensure(
-      d.bullet_ids.includes(d.measurement.bullet_id) &&
-        d.evidence_status === 'verified' &&
-        d.status === 'user-confirmed' &&
-        !d.gaps.length,
-      `${d.path} 量度值必須對應已核實及確認的原句`,
-    )
+    ensure(d.bullet_ids.includes(d.measurement.bullet_id), `${d.path} 量度值必須對應證據列出的原句`)
   }
 }
 function validatePosition(db: Library, d: Doc<'positioning'>) {
@@ -137,8 +185,8 @@ export function validateDetails(db: Library, doc: Doc) {
   )
   ensure(
     doc.gaps.every((id) => db.register.open.includes(id)) &&
-      doc.answer_ids.every((id) => db.register.decisions.includes(id)),
-    `${path} 未知待辦或答覆代號`,
+      doc.answer_ids.every((id) => db.register.resolved.includes(id)),
+    `${path} 請確認 gaps 屬於未決事項，answer_ids 只可引用已處理答覆`,
   )
   if ('skill_ids' in doc)
     db.checkSkills([...doc.skill_ids, ...('context_skill_ids' in doc ? doc.context_skill_ids : [])], path)

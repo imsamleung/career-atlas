@@ -32,7 +32,7 @@ function detail(db: Library, doc: Doc<'project'>) {
   if (review) lines.push('技術核對　' + review)
   for (const record of db.records.values()) {
     if (record.type === 'achievement' && record.subject_id === doc.id)
-      lines.push(record.evidence_status + ' · ' + record.path)
+      lines.push(db.evidenceLevel(record) + ' · ' + record.path)
     if (record.type === 'website-project' && record.source_project_id === doc.id)
       lines.push(record.visibility + ' · ' + record.path)
   }
@@ -71,7 +71,7 @@ export function find(db: Library, query: string) {
       '來源　' + [c.work.source, c.work.source_lines, ...c.work.answer_ids].filter(Boolean).join(' · '),
     ]
     if (c.work.type === 'project') lines.push('交付　' + deliveryLabel(c.work.delivery_status))
-    for (const a of db.evidence(id)) lines.push('佐證　' + a.evidence_status + ' · ' + a.path)
+    for (const a of db.evidence(id)) lines.push('佐證　' + db.evidenceLevel(a) + ' · ' + a.path)
     if (db.reviews.has(c.work.id)) lines.push('技術核對　' + db.reviews.get(c.work.id))
     if (db.blocked(id)) lines.push('不可選用　' + db.blocked(id))
     for (const group of c.work.exclusive_groups)
@@ -102,7 +102,7 @@ export function find(db: Library, query: string) {
     for (const r of db.jobs)
       if (r.skill_ids.includes(skill.id)) hits.push('職位　' + title(r) + ' · ' + r.employer.path)
     for (const p of [...db.projects.values(), ...db.of('academic-project')]) {
-      if (p.skill_ids.includes(skill.id))
+      if ((p.type === 'project' ? db.projectSkills(p) : p.skill_ids).includes(skill.id))
         hits.push((p.type === 'project' ? '實作' : '學業') + '　' + p.title + ' · ' + p.path)
       if (p.context_skill_ids.includes(skill.id)) hits.push('背景　' + p.title + ' · ' + p.path)
     }

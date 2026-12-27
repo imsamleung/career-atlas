@@ -69,9 +69,14 @@ export function parseRecord(raw: string, path: string): Doc {
 }
 
 export type Candidate = { path: string; text: string }
-export function readRecords(root: string, scope: Scope, candidate?: Candidate) {
+export function readRecords(
+  root: string,
+  scope: Scope,
+  candidate?: Candidate,
+  folders = inputFolders[scope],
+) {
   const docs: Doc[] = []
-  for (const folder of inputFolders[scope]) {
+  for (const folder of folders) {
     const files = markdownPaths(root, folder)
     if (candidate?.path.startsWith(folder + '/') && !files.includes(candidate.path))
       files.push(candidate.path)
@@ -91,7 +96,7 @@ export function readRecords(root: string, scope: Scope, candidate?: Candidate) {
 }
 
 const headings = { 'CV bullets': ['ID', '英文原句', '對應技能'], Languages: ['Language', 'Proficiency'] }
-export function table(doc: Doc, title: keyof typeof headings) {
+export function table(doc: Pick<Doc, 'body' | 'path'>, title: keyof typeof headings) {
   const columns = headings[title].length
   const parts = doc.body.split(new RegExp('^## ' + title + '[ \\t]*$', 'm'))
   if (parts.length === 1) {
@@ -148,6 +153,7 @@ export function readDecisions(root: string) {
   if (!existsSync(join(root, '00-governance/decisions.md')))
     return {
       open: [] as string[],
+      resolved: [] as string[],
       decisions: [] as string[],
       sources: ['owner'],
       descriptions: new Map<string, string>(),
@@ -162,7 +168,8 @@ export function readDecisions(root: string) {
     })
   }
   const open = codes(pending)
-  const decisions = [...open, ...codes(done)]
+  const resolved = codes(done)
+  const decisions = [...open, ...resolved]
   const sources = [...text.matchAll(/^\| `([a-z0-9-]+)` \|/gm)].map((m) => m[1])
   ensure(
     new Set(decisions).size === decisions.length && new Set(sources).size === sources.length,
@@ -179,7 +186,7 @@ export function readDecisions(root: string) {
         ?.trim() || '待確認',
     ]),
   )
-  return { open, decisions, sources, descriptions }
+  return { open, resolved, decisions, sources, descriptions }
 }
 
 export function template(root: string, name: string) {

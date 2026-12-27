@@ -134,6 +134,7 @@ export const recordSchema = z.discriminatedUnion('type', [
         bullet_id: bullet,
         value: z.string().regex(/^(?:0|[1-9]\d{0,6})(?:\.\d{1,4})?%?$/),
         basis: line,
+        verified_sentence: line.optional(),
       })
       .optional(),
     reviewed_on: reviewed_on.optional(),

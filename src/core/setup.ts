@@ -16,12 +16,16 @@ const introduction = `# Career Vault
 
 這是你的私人工作經歷庫。從 Career Atlas 的「新增紀錄」開始，先記錄一段任職和一句可核實的工作成果，再建立求職方向。所有資料均可在本目錄直接編輯。
 
+表單及選句只在目前分頁暫存。關閉前請儲存需要的紀錄。外部編輯後，按「重新讀取資料」核對選句。升職時自行指定前職結束月份，兼任可以保留。網站另需匿名、送審、批准及提交。
+
 This is a private collection. Add a role and a supported sentence, then select material for a job target. Use the Career Atlas application directory to run the following commands.
 
 - \`npm start\` opens the local workspace.
 - \`npm run index\` rebuilds the optional Markdown index.
 - \`npm run check\` checks the selected collection.
 - \`npm run -s career -- help\` lists the available commands.
+
+For measured results, keep one \`{{measurement}}\` marker in the sentence. Verify the value, basis and full rendered sentence before setting \`measurement.verified_sentence\` in the achievement. Recheck any change in wording. See \`docs/standard.md\` and \`docs/maintenance.md\` in the Career Atlas installation for evidence, backups, Git history and recovery.
 
 ## Records
 
@@ -42,7 +46,7 @@ Keep the original version history if you use Git. Each vault has its own ID. Onl
 
 const decisions = `# Sources and decisions
 
-Use stable IDs for gaps and their resolutions. Keep the same anchor when an item moves to Resolved.
+Use stable IDs for gaps and their resolutions. Keep the same anchor when an item moves to Resolved. Only open IDs belong in \`gaps\`. Only resolved IDs belong in \`answer_ids\`.
 
 ## Open
 

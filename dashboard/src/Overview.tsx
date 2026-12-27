@@ -170,7 +170,15 @@ export function Overview() {
       {!data.positions.length && <NextStep />}
       <div className="stats panel">
         {stats.map(({ label, value, icon: Icon, page }, i) => (
-          <button className="stat" key={label} onClick={() => go(page as Page)}>
+          <button
+            className="stat"
+            key={label}
+            onClick={() => {
+              if (page !== 'builder') go(page as Page)
+              else if (data.positions.length) builder(undefined, true)
+              else capture(data.claims.length ? 'position' : 'claim')
+            }}
+          >
             <span className={'stat-icon shade-' + i}>
               <Icon size={21} />
             </span>
@@ -203,11 +211,11 @@ export function Overview() {
                 ))}
               {data.positions.map((p, i) => {
                 return (
-                  <button key={p.key} onClick={() => builder(p.key)} title={p.title}>
+                  <button key={p.key} onClick={() => builder(p.key)} title={compactTitle(p, data.positions)}>
                     <span className={'mini-icon shade-' + (i % 4)}>
                       <FilePenLine size={16} />
                     </span>
-                    <strong>{compactTitle(p)}</strong>
+                    <strong>{compactTitle(p, data.positions)}</strong>
                     <span className="position-count">{p.primary.length}</span>
                     <ChevronRight size={15} />
                   </button>

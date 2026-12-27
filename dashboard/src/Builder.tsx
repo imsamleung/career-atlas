@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
   Check,
   ChevronDown,
+  Copy,
   Download,
   FileText,
   Info,
@@ -15,8 +16,18 @@ import {
 } from 'lucide-react'
 import { compose, markdown } from '../../src/shared/compose.ts'
 import { type Claim, type Format, type Packet } from '../../src/shared/model.ts'
-import { claimById, conflict, fileText, includes, request, useAtlas } from './context.ts'
-import { Badge, Code, CopyButton, Empty, Heading, Notes, Select, TextSearch } from './ui.tsx'
+import {
+  claimById,
+  compactTitle,
+  conflict,
+  fileText,
+  includes,
+  request,
+  RequestError,
+  useAtlas,
+} from './context.ts'
+import { preset } from './choices.ts'
+import { Badge, Code, Empty, Heading, Notes, Select, TextSearch } from './ui.tsx'
 
 export function Paper({ packet: p }: { packet: Packet }) {
   return (
@@ -139,7 +150,7 @@ function ChoiceRow({ claim, reason }: { claim: Claim; reason: string }) {
       <button
         className="choice-toggle"
         aria-pressed={chosen}
-        aria-label={(chosen ? '移除 ' : '加入 ') + claim.id}
+        aria-label={(chosen ? '移除 ' : '加入 ') + claim.id + ' · ' + claim.text}
         disabled={!!claim.blocked && !chosen}
         onClick={toggle}
       >
@@ -162,16 +173,41 @@ function preview(data: ReturnType<typeof useAtlas>['data'], choice: ReturnType<t
   }
 }
 
-export function Builder() {
-  const { data, choice, selectVersion, toast, capture } = useAtlas()
+// WebKit needs user activation when write() starts. Its promised data only
+// resolves after validation. A stale response never supplies clipboard text.
+async function copyChecked(text: Promise<string>) {
+  if (typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+    const contents = text.then((value) => new Blob([value], { type: 'text/plain' }))
+    const write = async () => navigator.clipboard.write([new ClipboardItem({ 'text/plain': contents })])
+    // A permissions error can arrive before the server detects stale data.
+    // Always surface the validation result first, even if the OS refused a copy.
+    const [source, saved] = await Promise.allSettled([contents, write()])
+    if (source.status === 'rejected') throw source.reason
+    if (saved.status === 'rejected') throw saved.reason
+  } else {
+    const value = await text
+    await navigator.clipboard.writeText(value)
+  }
+}
+
+export function Builder({ all }: { all: boolean }) {
+  const { data, choice, setChoice, selectVersion, toast, capture, stale, pauseOutput, reload, busy } =
+    useAtlas()
   const [query, search] = useState('')
-  const [filter, setFilter] = useState('chosen')
+  const [filter, setFilter] = useState(all ? 'all' : 'chosen')
   const [menu, showMenu] = useState(false)
   const [exporting, wait] = useState(false)
   const [problem, warn] = useState('')
   const [mobile, showMobile] = useState<'edit' | 'paper'>('edit')
   const p = data.positions.find((p) => p.key === choice.key)!
   const { draft, error } = preview(data, choice)
+  const active = useRef<AbortController | null>(null)
+  useLayoutEffect(() => {
+    // Navigation, a reload, or any edit cancels a pending handoff, including
+    // switching away and back to the same target before the response arrives.
+    return () => active.current?.abort()
+  }, [choice, data, busy])
+  const locked = !draft || exporting || busy || !!stale || !!choice.review
   const switchTo = (key: string, format: Format, reset = false) => {
     selectVersion(key, format, reset)
     search('')
@@ -201,28 +237,58 @@ export function Builder() {
         data.projects.find((p) => p.id === c.sourceId)?.title,
       ),
     )
-  async function save(output: Output | 'print') {
-    if (!draft || exporting) return
+  async function save(output: Output | 'print' | 'copy') {
+    if (!draft || locked || active.current) return
+    const controller = new AbortController()
+    active.current = controller
+    const { signal } = controller
     wait(true)
     warn('')
     showMenu(false)
     try {
-      const file = await request<{ filename: string; text: string }>('export', {
-        ...choice,
-        stamp: data.stamp,
-        output: output === 'print' ? 'json' : output,
+      const kind = output === 'print' ? 'json' : output === 'copy' ? 'markdown' : output
+      const validated = request<{ filename: string; text: string }>(
+        'export',
+        {
+          key: choice.key,
+          format: choice.format,
+          ids: choice.ids,
+          stamp: data.stamp,
+          output: kind,
+        },
+        signal,
+      ).then((file) => {
+        signal.throwIfAborted()
+        if (
+          (kind === 'json' && file.text !== JSON.stringify(draft.packet, null, 2) + '\n') ||
+          (kind === 'markdown' && file.text !== markdown(draft.packet))
+        )
+          throw new RequestError('成稿與預覽有差異，請重新載入後核對選句。')
+        return file
       })
-      if (output === 'print') {
-        if (JSON.stringify(JSON.parse(file.text)) !== JSON.stringify(draft.packet))
-          throw new Error('資料已改變，請重新載入。')
-        window.print()
+      if (output === 'copy') {
+        await copyChecked(validated.then((file) => file.text))
+        if (!signal.aborted) toast('已複製到剪貼簿')
       } else {
-        fileText(file.filename, file.text)
-        toast(output === 'manifest' ? '清單已下載，核對後可存入經歷庫的 08-cv/' : '履歷草稿已下載')
+        const file = await validated
+        if (signal.aborted) return
+        if (output === 'print') window.print()
+        else {
+          fileText(file.filename, file.text)
+          toast(output === 'manifest' ? '清單已下載，核對後可存入經歷庫的 08-cv/' : '履歷草稿已下載')
+        }
       }
     } catch (e) {
-      warn(e instanceof Error ? e.message : '未能下載')
+      if (signal.aborted) return
+      if (
+        e instanceof RequestError &&
+        (output !== 'manifest' || /重新載入|資料已更新|經歷庫已變更/.test(e.message))
+      )
+        pauseOutput(e.message)
+      else if (output === 'copy') warn('未能複製，請檢查本機連線及剪貼簿權限，或下載 Markdown。')
+      else warn(e instanceof Error ? e.message : '未能匯出，請重試。')
     } finally {
+      active.current = null
       wait(false)
     }
   }
@@ -230,7 +296,7 @@ export function Builder() {
     <>
       <Heading title="履歷編輯器" description="勾選英文原句，按實際任期分組。聯絡資料在定稿時另加。">
         <div className="action-row">
-          <button className="btn print-btn" disabled={!draft || exporting} onClick={() => void save('print')}>
+          <button className="btn print-btn" disabled={locked} onClick={() => void save('print')}>
             <Printer size={15} />
             列印 / PDF
           </button>
@@ -246,14 +312,14 @@ export function Builder() {
             <button
               className="btn primary"
               aria-expanded={menu}
-              disabled={!draft || exporting}
+              disabled={locked}
               onClick={() => showMenu(!menu)}
             >
               <Download size={16} />
               匯出
               <ChevronDown size={14} />
             </button>
-            {menu && (
+            {menu && !locked && (
               <div className="download-menu">
                 <button onClick={() => void save('markdown')}>英文履歷 · Markdown</button>
                 <button onClick={() => void save('json')}>排版資料 · JSON</button>
@@ -265,6 +331,45 @@ export function Builder() {
           </div>
         </div>
       </Heading>
+      {stale && (
+        <div className="alert review-choice" role="alert">
+          <span>{stale} 已暫停複製、列印及下載。</span>
+          <button className="btn" disabled={busy} onClick={reload}>
+            重新載入並核對
+          </button>
+        </div>
+      )}
+      {choice.review && (
+        <div className="alert review-choice" role="alert">
+          <span>
+            {choice.review.previousTarget
+              ? `原方向 ${choice.review.previousTarget} 已移除，請核對現有方向。`
+              : '方向預設或可用素材已更新，請核對選句後再匯出。'}
+            {!!choice.review.missing.length && ` 已移除失效原句 · ${choice.review.missing.join('、')}`}
+          </span>
+          <button className="btn" onClick={() => setChoice({ ...preset(p, choice.format), ids: choice.ids })}>
+            保留目前選句
+          </button>
+          <button className="btn" onClick={() => switchTo(choice.key, choice.format, true)}>
+            使用新預設
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="alert" role="alert">
+          {error}
+        </div>
+      )}
+      {draft && draft.warnings.length > 0 && (
+        <details className="review-note" open={draft.missing.length > 0}>
+          <summary aria-live="polite">
+            定稿前核對 · {draft.warnings.length} 項{draft.missing.length > 0 ? ' · 已省略簡介' : ''}
+          </summary>
+          {draft.warnings.map((w) => (
+            <p key={w}>{w}</p>
+          ))}
+        </details>
+      )}
       {problem && (
         <div role="alert" className="alert">
           <AlertCircle size={16} />
@@ -279,7 +384,7 @@ export function Builder() {
           label="求職方向"
           value={p.key}
           onChange={(key) => switchTo(key, choice.format)}
-          options={data.positions.map((p) => [p.key, p.title])}
+          options={data.positions.map((p) => [p.key, compactTitle(p, data.positions)])}
         />
         <div className="segments">
           {(['resume', 'cv'] as Format[]).map((format) => (
@@ -329,7 +434,7 @@ export function Builder() {
             </div>
             <button
               className="btn save-selection"
-              disabled={!choice.ids.length}
+              disabled={!choice.ids.length || !!choice.review || !!stale}
               onClick={() => capture('position', choice.ids)}
             >
               將目前選句另存為求職方向
@@ -354,7 +459,7 @@ export function Builder() {
             )}
           </div>
         </section>
-        <section className="preview">
+        <section className={'preview' + (stale || choice.review ? ' suspended' : '')}>
           <div className="preview-bar">
             <strong>英文預覽</strong>
             {draft && (
@@ -362,25 +467,24 @@ export function Builder() {
                 <span>
                   {draft.packet.experience.length} 段任職 · {draft.packet.skills.length} 項技能
                 </span>
-                <CopyButton text={markdown(draft.packet)} label="複製 Markdown" />
+                <button
+                  type="button"
+                  className="icon"
+                  title="複製 Markdown"
+                  aria-label="複製 Markdown"
+                  disabled={locked}
+                  onClick={() => void save('copy')}
+                >
+                  <Copy size={15} />
+                </button>
               </>
             )}
           </div>
-          {draft && draft.warnings.length > 0 && (
-            <details className="review-note" open={draft.missing.length > 0}>
-              <summary>
-                定稿前核對 · {draft.warnings.length} 項{draft.missing.length > 0 ? ' · 已省略簡介' : ''}
-              </summary>
-              {draft.warnings.map((w) => (
-                <p key={w}>{w}</p>
-              ))}
-            </details>
-          )}
           {draft ? (
             <Paper packet={draft.packet} />
           ) : (
             <div className="panel">
-              <Empty>{error}</Empty>
+              <Empty>請先處理上方的選材提示。</Empty>
             </div>
           )}
         </section>

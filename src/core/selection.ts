@@ -1,6 +1,13 @@
 import { byRecent, type Library } from './library.ts'
 import { roleIds, type Doc } from './schema.ts'
-import { period, evidenceLabels, engagementSuffix, type Reference, type ResumeData } from '../shared/model.ts'
+import {
+  period,
+  shortDate,
+  evidenceLabels,
+  engagementSuffix,
+  type Reference,
+  type ResumeData,
+} from '../shared/model.ts'
 
 export function reference({ id, title, path, status, gaps }: Doc): Reference {
   return { id, title, path, status, gaps }
@@ -38,7 +45,14 @@ export function resumeData(db: Library): ResumeData {
       return {
         school: school.title,
         qualification: school.qualification,
-        period: start && end ? period({ start, end, ongoing: false }) : null,
+        period:
+          start && end
+            ? period({ start, end, ongoing: false })
+            : end
+              ? shortDate(end)
+              : start
+                ? 'Started ' + shortDate(start)
+                : null,
         results: [
           school.classification,
           school.cgpa ? 'CGPA ' + school.cgpa.replaceAll(' ', '') : null,
@@ -71,7 +85,7 @@ export function resumeData(db: Library): ResumeData {
       end: p.end_date,
       launch: p.launch_date ?? p.approximate_launch_month ?? null,
       approximate: !!p.approximate_launch_month,
-      skills: p.skill_ids,
+      skills: db.projectSkills(p),
       background: p.context_skill_ids,
       review: db.reviews.get(p.id),
       role: p.project_role ?? null,
@@ -83,14 +97,15 @@ export function resumeData(db: Library): ResumeData {
       skills,
       sourceId: work.id,
       roleId: role?.id ?? null,
-      title: work.type === 'project' ? (work.cv_titles_by_role[role!.id] ?? work.cv_title) : null,
+      title: work.type === 'project' ? (work.cv_titles_by_role[role?.id ?? ''] ?? work.cv_title) : null,
       status: work.status,
       path: work.path,
       blocked: db.blocked(id),
       reviewNotes: db.evidence(id).flatMap((e) => {
         if (e.status !== 'user-confirmed') return [e.path + ' 待本人覆核']
-        if (['pending-review', 'needs-confirmation'].includes(e.evidence_status))
-          return [e.path + ' ' + evidenceLabels[e.evidence_status]]
+        const level = db.evidenceLevel(e)
+        if (['pending-review', 'needs-confirmation'].includes(level))
+          return [e.path + ' ' + evidenceLabels[level]]
         return []
       }),
       exclusive: [

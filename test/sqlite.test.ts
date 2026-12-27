@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest'
 import { appRoot, selectVault } from '../src/paths.ts'
 import { exportSqlite } from '../src/storage/sqlite.ts'
 import { Library } from '../src/core/library.ts'
+import { createIndex } from '../src/core/index.ts'
+import { find } from '../src/core/search.ts'
+import { snapshot } from '../src/core/snapshot.ts'
 import { fixture } from './fixture.ts'
 
 function setup() {
@@ -23,6 +26,30 @@ function inspect(file: string, check: (db: DatabaseSync) => void) {
   }
 }
 describe('SQLite 私人查詢檔', () => {
+  it('項目原句明確使用的職位技能也可由矩陣、搜尋、索引和報表找回', () => {
+    const { archive, root, file } = setup()
+    archive.edit('02-employment/north.md', 'skill_ids: []', 'skill_ids: [design, python]')
+    archive.edit(
+      '03-projects/north/ls-title-search.md',
+      'Designed the title index. | sql',
+      'Designed the title index. | sql, design',
+    )
+    const db = new Library(root, 'dashboard')
+    const project = snapshot(db).projects.find((p) => p.code === 'LS')!
+    expect(project.skills).toEqual(['java', 'sql', 'design'])
+    expect(find(db, 'design')).toContain('實作　Pebble Title Search')
+    expect(
+      createIndex(db)
+        .split('\n')
+        .find((line) => line.includes('`design`')),
+    ).toContain('[LS]')
+    exportSqlite(root, file)
+    inspect(file, (sql) => {
+      const skill = sql.prepare('SELECT * FROM skill_matrix WHERE skill_id=?')
+      expect(skill.get('design')).toMatchObject({ direct_roles: 1, direct_projects: 1, supporting_claims: 1 })
+      expect(skill.get('python')).toMatchObject({ direct_roles: 1, direct_projects: 0, supporting_claims: 0 })
+    })
+  })
   it('保留多職位項目、無項目的原句、證據覆核狀態及選材次序', () => {
     const { root, file } = setup()
     exportSqlite(root, file)

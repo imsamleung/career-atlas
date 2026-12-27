@@ -15,6 +15,7 @@ import {
 } from './reader.ts'
 import type { Library } from './library.ts'
 import { createIndex } from './index.ts'
+import { preloadApprovals, requireApproval } from './disclosure.ts'
 import { resumeData } from './selection.ts'
 import { DataError, ensure } from './schema.ts'
 
@@ -31,6 +32,7 @@ function anchors(body: string) {
 export function links(root: string, full: boolean, db?: Library) {
   const files = readdirSync(root).filter((p) => p.endsWith('.md'))
   for (const folder of vaultFolders) {
+    if (db?.siteIssue && folder === '09-website') continue
     files.push(...markdownPaths(root, folder))
   }
   const pages = new Map<string, { body: string; anchors: Set<string> }>()
@@ -50,6 +52,7 @@ export function links(root: string, full: boolean, db?: Library) {
     for (const [, target] of body.matchAll(/\]\(([^)]+)\)/g)) {
       if (/^https?:\/\//i.test(target)) continue
       const { path, anchor } = localTarget(file, target)
+      if (db?.siteIssue && path.startsWith('09-website/')) continue
       if (!anchor && target.endsWith('/') && files.some((f) => f.startsWith(path))) continue
       if (!pages.has(path) || (anchor && !pages.get(path)?.anchors.has(anchor))) invalid.push(file)
     }
@@ -70,7 +73,8 @@ export function checks(db: Library, data = resumeData(db)) {
   }
   const result = links(db.root, db.scope === 'all', db)
   const hasIndex = existsSync(join(db.root, 'INDEX.md'))
-  const current = !hasIndex || read(db.root, 'INDEX.md').replace(/\r\n/g, '\n') === createIndex(db)
+  const current =
+    !hasIndex || (!db.siteIssue && read(db.root, 'INDEX.md').replace(/\r\n/g, '\n') === createIndex(db))
   const health: Check[] = [
     {
       name: '格式與交叉引用',
@@ -102,9 +106,16 @@ export function checks(db: Library, data = resumeData(db)) {
         ? '可執行 npm run index 建立選用索引'
         : current
           ? 'INDEX.md 與原始紀錄一致'
-          : '請執行 npm run index 更新索引',
+          : db.siteIssue
+            ? '修復網站案例後再核對索引'
+            : '請執行 npm run index 更新索引',
     },
   ]
+  if (db.siteIssue) health.push({ name: '網站案例暫停讀取', ok: false, info: db.siteIssue })
+  for (const [id, info] of db.measurementIssues) {
+    const source = db.evidence(id).find((e) => e.measurement?.bullet_id === id) ?? db.claims.get(id)!.work
+    health.push({ name: '量度值 · ' + id, ok: false, info: source.path + ' · ' + info })
+  }
   return { health, files: result.count }
 }
 
@@ -147,6 +158,10 @@ function checkTemplates(root: string) {
 
 export function requireValid(db: Library) {
   ensure(db.scope === 'all', '完整檢查須讀取全庫')
+  const head = preloadApprovals(db)
+  for (const page of db.of('website-project')) {
+    if (page.visibility === 'public') requireApproval(db, page, head)
+  }
   const { health, files } = checks(db)
   const failed = health.filter((c) => !c.ok)
   if (failed.length) throw new DataError(failed.map((c) => c.name + ' · ' + c.info).join('\n'))

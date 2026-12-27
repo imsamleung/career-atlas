@@ -6,6 +6,7 @@ const sample: Snapshot = {
   location: 'external',
   defaultPosition: null,
   vaultTag: 'example',
+  vaultKey: 'example',
   versioned: false,
   name: 'Morgan Lane',
   languages: ['English (fluent)', 'Spanish (conversational)'],

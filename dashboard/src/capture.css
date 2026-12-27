@@ -22,6 +22,7 @@
   top: 86px;
 }
 .entry-kinds button {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -29,6 +30,53 @@
   border-radius: 9px;
   color: var(--ink2);
   font-weight: 520;
+}
+.entry-kinds button[data-dirty='true']::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  position: absolute;
+  top: 8px;
+  right: 7px;
+}
+.draft-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  width: 100%;
+  border-radius: 10px;
+  background: var(--soft);
+  padding: 7px 12px;
+  gap: 8px;
+  color: var(--ink2);
+  font-size: 12px;
+}
+.draft-status span {
+  flex: 1 1 125px;
+}
+.draft-status .btn {
+  font-size: 12px;
+  min-height: 34px;
+}
+.entry-suggestion {
+  align-self: flex-start;
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: var(--tint);
+  color: var(--accent);
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+.entry-fields .entry-issue {
+  color: #98361e;
+  font-weight: 550;
+}
+.entry-fields textarea[aria-invalid='true'] {
+  border-color: #98361e;
 }
 .entry-kinds button svg {
   color: var(--muted);
@@ -79,6 +127,7 @@
   margin-top: 6px;
 }
 .entry-step {
+  flex: none;
   padding: 4px 9px;
   background: var(--tint);
   color: var(--accent);
@@ -150,7 +199,8 @@
   min-height: 90px;
 }
 .entry-fields ::placeholder {
-  color: #828c9f;
+  color: var(--subtle);
+  opacity: 1;
 }
 .entry-fields .text-search {
   width: 100%;
@@ -276,6 +326,7 @@
   min-width: 0;
 }
 .change-review ul {
+  white-space: pre-wrap;
   padding-left: 20px;
   overflow-wrap: anywhere;
   line-height: 1.7;
@@ -387,6 +438,10 @@
   .entry-fields {
     grid-template-columns: minmax(0, 1fr);
     gap: 15px;
+  }
+  .entry-field > select {
+    height: 44px;
+    padding: 0 10px;
   }
   .entry-sheet {
     padding: 17px;

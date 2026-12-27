@@ -32,6 +32,16 @@
 .alert button {
   margin-left: auto;
 }
+.review-choice {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.review-choice span {
+  flex: 1 1 280px;
+}
+.review-choice button {
+  margin: 0;
+}
 .menu-wrap {
   position: relative;
 }
@@ -200,7 +210,6 @@ details summary:hover {
   font-size: 12px;
   color: #8b5d1e;
   border-radius: 9px;
-  margin-bottom: 12px;
   overflow-wrap: anywhere;
 }
 .review-note summary {
@@ -400,6 +409,7 @@ details summary:hover {
   .chooser,
   .preview-bar,
   .review-note,
+  .preview.suspended .paper,
   .main:not(.builder),
   .preview > .panel {
     display: none !important;

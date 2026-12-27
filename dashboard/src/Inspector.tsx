@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronLeft, Download, FileText, LockKeyhole, Plus, X } from 'lucide-react'
 import { months, reviewLabels, evidenceLabels, type Project } from '../../src/shared/model.ts'
 import { claimById, compactTitle, conflict, fileText, request, useAtlas, type Panel } from './context.ts'
@@ -150,7 +150,7 @@ function ReviewLink({ path }: { path: string }) {
   )
 }
 function ClaimDetail({ id }: { id: string }) {
-  const { data, choice, inspect, builder, setChoice, toast, capture } = useAtlas()
+  const { data, choice, inspect, builder, setChoice, toast, capture, stale } = useAtlas()
   const claim = claimById(data, id)
   const job = data.jobs.find((j) => j.id === claim.roleId)
   const project = data.projects.find((p) => p.id === claim.sourceId)
@@ -166,7 +166,7 @@ function ClaimDetail({ id }: { id: string }) {
       </div>
       <blockquote lang="en">
         {claim.text}
-        <CopyButton text={claim.text} label="複製英文原句" />
+        {!claim.blocked && !stale && <CopyButton text={claim.text} label="複製英文原句" />}
       </blockquote>
       {claim.blocked ? (
         <p className="warning">{claim.blocked}</p>
@@ -177,7 +177,7 @@ function ClaimDetail({ id }: { id: string }) {
       ) : (
         <div className="add-claim">
           <p>
-            {compactTitle(position)} · {choice.format === 'cv' ? '完整 CV' : '精簡 résumé'}
+            {compactTitle(position, data.positions)} · {choice.format === 'cv' ? '完整 CV' : '精簡 résumé'}
           </p>
           <div className="action-row">
             <button
@@ -246,7 +246,7 @@ function ClaimDetail({ id }: { id: string }) {
           return use ? (
             <DetailLink
               key={p.key}
-              name={compactTitle(p)}
+              name={compactTitle(p, data.positions)}
               tag={<Badge>{use}</Badge>}
               onClick={() => builder(p.key)}
             />
@@ -484,10 +484,14 @@ export function Inspector({
   const { data } = useAtlas()
   const ref = useRef<HTMLDialogElement>(null)
   const [term, change] = useState('')
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!
+    const opener = document.activeElement
     dialog.showModal()
-    return () => dialog.close()
+    return () => {
+      dialog.close()
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+    }
   }, [])
   useEffect(() => {
     const dialog = ref.current!

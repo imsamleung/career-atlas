@@ -1,10 +1,12 @@
+import { createHash } from 'node:crypto'
 import { readVault, type Vault } from './format.ts'
 import type { Candidate } from './reader.ts'
 import { History } from './history.ts'
 import { readDecisions, readRecords, skillRow, table } from './reader.ts'
-import { guardText } from './disclosure.ts'
+import { guardText, preloadApprovals } from './disclosure.ts'
 import { validateDetails, validatePeriod, validateProject } from './validation.ts'
 import {
+  DataError,
   distinct,
   ensure,
   slug,
@@ -44,18 +46,21 @@ export class Library {
   readonly roles = new Map<string, Role>()
   readonly projects = new Map<string, Doc<'project'>>()
   readonly claims = new Map<string, Claim>()
+  readonly measurementIssues = new Map<string, string>()
   private readonly prefixes = new Map<string, string>()
   readonly positions = new Map<string, Doc<'positioning'>>()
   readonly reviews = new Map<string, string>()
   readonly languages: string[][] = []
   readonly safe: ReturnType<typeof guardText>
+  readonly siteIssue?: string
   constructor(root: string, scope: Scope = 'all', candidate?: Candidate) {
     this.vault = readVault(root)
     this.root = root
     this.scope = scope
     this.history = new History(root)
     this.register = readDecisions(root)
-    for (const doc of readRecords(root, scope, candidate)) {
+    const optionalSite = scope === 'dashboard' || scope === 'browse'
+    for (const doc of readRecords(root, optionalSite ? 'application' : scope, candidate)) {
       add(this.records, doc.id, doc, doc.path)
       if (doc.type === 'positioning') add(this.positions, stem(doc.path), doc, doc.path)
     }
@@ -68,7 +73,7 @@ export class Library {
     this.safe = guardText(employers, projects)
     this.loadSkills()
     for (const company of employers) {
-      this.safe(company.title, company.path, true)
+      this.safe(company.title, company.path, 'employer')
       for (const job of company.roles) {
         ensure(!this.records.has(job.id), `${company.path} 職位和紀錄代號重複`)
         validatePeriod(job, company.path)
@@ -86,14 +91,45 @@ export class Library {
     if (scope !== 'work') this.resolveMeasurements()
     if (['all', 'browse', 'application', 'dashboard'].includes(scope)) {
       const profile = this.one('profile')
-      this.safe(profile.title, profile.path)
+      this.safe(profile.title, profile.path, 'profile')
       const languages = table(profile, 'Languages')
       ensure(distinct(languages.map((row) => row[0])), `${profile.path} 語言表重複`)
       for (const row of languages) this.safe(row.join(' '), profile.path)
       this.languages.push(...languages)
     }
     ensure(this.of('contact').length <= 1 && this.of('navigation').length <= 1, '聯絡檔或網站導覽重複')
+    if (scope === 'all') preloadApprovals(this)
     for (const doc of this.records.values()) validateDetails(this, doc)
+    if (optionalSite) {
+      // Only browsing may quarantine a broken portfolio. Never display a
+      // partial release set or suppress errors from a candidate site edit.
+      try {
+        const website = readRecords(root, scope, candidate, ['09-website'])
+        for (const doc of website) {
+          add(this.records, doc.id, doc, doc.path)
+          validateDetails(this, doc)
+        }
+      } catch (error) {
+        if (!(error instanceof DataError) || candidate?.path.startsWith('09-website/')) throw error
+        for (const doc of this.records.values())
+          if (doc.path.startsWith('09-website/')) this.records.delete(doc.id)
+        this.siteIssue = error.message
+      }
+    }
+  }
+  get applicationRecords() {
+    return [...this.records.values()].filter(
+      (doc) => !['contact', 'cv-version', 'navigation', 'website-project'].includes(doc.type),
+    )
+  }
+  // Identical for dashboard and application reads. Optional website metadata,
+  // Git state and derived reports must not invalidate a résumé.
+  get sourceStamp() {
+    return createHash('sha256')
+      .update(
+        JSON.stringify([this.vault, this.applicationRecords, this.register, [...this.register.descriptions]]),
+      )
+      .digest('hex')
   }
   of<K extends Kind>(kind: K) {
     return [...this.records.values()].filter((d): d is Doc<K> => d.type === kind)
@@ -114,6 +150,9 @@ export class Library {
   forWork(work: Work) {
     return [...this.claims.values()].filter((c) => c.work === work)
   }
+  projectSkills(project: Doc<'project'>) {
+    return [...new Set([...project.skill_ids, ...this.forWork(project).flatMap((claim) => claim.skills)])]
+  }
   forRole(role: Role) {
     return [role.employer, ...this.projects.values()].filter(
       (p) =>
@@ -124,10 +163,18 @@ export class Library {
   evidence(id: string) {
     return this.of('achievement').filter((d) => d.bullet_ids.includes(id))
   }
+  evidenceLevel(d: Doc<'achievement'>) {
+    return d.evidence_status === 'verified' &&
+      d.measurement &&
+      this.measurementIssues.has(d.measurement.bullet_id)
+      ? ('pending-review' as const)
+      : d.evidence_status
+  }
   blocked(id: string): string | undefined {
     const c = this.claims.get(id)
     if (!c) return '原句不存在'
     if (!c.role) return '職位歸屬未明'
+    if (this.measurementIssues.has(id)) return this.measurementIssues.get(id)
     if ([c.work, c.role.employer].some((s) => s.status === 'draft' || s.gaps.length))
       return '所屬來源仍為草稿或有待辦'
     if (this.evidence(id).some((e) => e.evidence_status === 'disputed' || e.gaps.length))
@@ -161,33 +208,47 @@ export class Library {
   // A number used in a sentence has one source. Free-form percentages remain disallowed.
   private resolveMeasurements() {
     const marker = '{{measurement}}'
-    const measured = new Set<string>()
+    const measured = new Map<string, Doc<'achievement'>>()
     for (const d of this.of('achievement')) {
       if (!d.measurement) continue
-      const { bullet_id: id, value } = d.measurement
+      const id = d.measurement.bullet_id
       const claim = this.claims.get(id)
       ensure(
-        claim && claim.work.id === d.subject_id && !measured.has(id) && claim.text.split(marker).length === 2,
-        `${d.path} 量度值須對應原句中唯一的 ${marker}`,
+        claim && claim.work.id === d.subject_id && !measured.has(id),
+        `${d.path} 量度值須有唯一且同屬一項工作的原句`,
       )
-      ensure(
-        claim.work.status === 'user-confirmed' &&
-          claim.role?.employer.status === 'user-confirmed' &&
-          !this.blocked(id),
-        `${d.path} 量度值的工作來源尚未確認`,
-      )
-      ensure(
-        !/\d\s*\{\{measurement\}\}|\{\{measurement\}\}\s*[\d%％]/.test(claim.text),
-        `${d.path} 請勿在量度值旁另加數字或百分號`,
-      )
-      claim.text = claim.text.replace(marker, value)
-      measured.add(id)
+      measured.set(id, d)
     }
     for (const claim of this.claims.values()) {
-      ensure(
-        !/[{}]/.test(claim.text),
-        `${claim.work.path} · ${claim.id} 量度值未有唯一的核實來源，或含無效佔位符`,
+      const { id, text } = claim
+      const evidence = measured.get(id)
+      const measure = evidence?.measurement
+      if (!measure && !/[{}]/.test(text)) continue
+      const blocked = this.blocked(id)
+      if (!measure || !text.includes(marker) || /[{}]/.test(text.replace(marker, '')))
+        this.measurementIssues.set(id, `量度值須有一份已核實的證據及一個 ${marker}`)
+      else if (/\d\s*\{\{measurement\}\}|\{\{measurement\}\}\s*[\d%％]/.test(text))
+        this.measurementIssues.set(id, '請勿在量度值旁另加數字或百分號')
+      else if (
+        blocked ||
+        claim.work.status !== 'user-confirmed' ||
+        claim.role?.employer.status !== 'user-confirmed'
       )
+        this.measurementIssues.set(id, blocked ?? '量度值的工作來源尚未確認')
+      else if (evidence?.status !== 'user-confirmed' || evidence.evidence_status !== 'verified')
+        this.measurementIssues.set(id, '量度值的證據尚未確認或已撤回核實')
+      else if (text.replace(marker, measure.value) !== measure.verified_sentence)
+        this.measurementIssues.set(id, '請重新核實量度值及整句，更新證據的 measurement.verified_sentence')
+      else {
+        try {
+          this.safe(text, claim.work.path, { measurement: measure.value })
+          claim.text = measure.verified_sentence
+        } catch (error) {
+          if (!(error instanceof DataError)) throw error
+          this.measurementIssues.set(id, '代入量度值後可能含私人名稱或聯絡資料，請重新核對整句')
+        }
+      }
+      if (this.measurementIssues.has(id)) claim.text = text.replaceAll(marker, '[量度值待核]')
     }
   }
   private loadClaims(work: Work) {

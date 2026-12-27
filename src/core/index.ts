@@ -100,7 +100,7 @@ export function createIndex(db: Library) {
       link(item),
       link(work, work.type === 'project' ? work.code : work.title),
       ids && link(work, ids, '#cv-bullets'),
-      item.evidence_status,
+      db.evidenceLevel(item),
     )
   }
   lines.push('')
@@ -132,7 +132,7 @@ export function createIndex(db: Library) {
     const direct = db.jobs.filter((j) => j.skill_ids.includes(id)).map((j) => link(j.employer, j.title))
     const other: string[] = []
     for (const p of db.projects.values()) {
-      if (p.skill_ids.includes(id)) direct.push(link(p, p.code))
+      if (db.projectSkills(p).includes(id)) direct.push(link(p, p.code))
       if (p.context_skill_ids.includes(id)) other.push(link(p, '背景 · ' + p.code))
     }
     for (const p of db.of('academic-project')) {

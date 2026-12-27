@@ -1,4 +1,5 @@
 import type { Entry } from '../../src/core/intake.ts'
+import type { Choice } from './choices.ts'
 export type IntakeKind = Entry['kind']
 import { createContext, useContext } from 'react'
 import {
@@ -36,18 +37,15 @@ export type Page = keyof typeof pages
 export type PanelType =
   'project' | 'job' | 'skill' | 'claim' | 'evidence' | 'notes' | 'website' | 'search' | 'source'
 export type Panel = { type: PanelType; id: string }
-export interface Choice {
-  key: string
-  format: Format
-  ids: string[]
-}
 interface Atlas {
   data: Snapshot
   go: (page: Page) => void
   inspect: (type: PanelType, id?: string) => void
-  builder: (key?: string) => void
+  builder: (key?: string, all?: boolean) => void
   capture: (kind: IntakeKind, ids?: string[]) => void
   choice: Choice
+  stale: string
+  pauseOutput: (reason: string) => void
   setChoice: (next: Choice) => void
   selectVersion: (key: string, format: Format, reset?: boolean) => void
   toast: (message: string) => void
@@ -74,8 +72,11 @@ export function personBadge(name: string) {
     .join('')
     .toUpperCase()
 }
-export function compactTitle(p: Position) {
-  return p.title
+export function compactTitle(p: Position, positions: Position[]) {
+  const normalize = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+  return positions.some((other) => other.key !== p.key && normalize(other.title) === normalize(p.title))
+    ? p.title + ' · ' + p.key
+    : p.title
 }
 export function companyIndex(data: Snapshot, id: string) {
   return [...new Set(data.jobs.map((j) => j.employerId))].indexOf(id)
@@ -121,14 +122,16 @@ export function fileText(name: string, text: string) {
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 2000)
 }
-export async function request<T>(url: string, body?: unknown): Promise<T> {
+export class RequestError extends Error {}
+export async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api/' + url, {
+    signal,
     method: body ? 'POST' : 'GET',
     headers: { 'X-Career-Client': 'dashboard', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     cache: 'no-store',
   })
   const payload = await response.json()
-  if (!response.ok) throw new Error(payload.error || '操作未完成')
+  if (!response.ok) throw new RequestError(payload.error || '操作未完成')
   return payload as T
 }

@@ -1,7 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 
-const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const button = (page: Page, name: string) =>
+  /^(加入|移除) [A-Z]+\d+$/.test(name)
+    ? page.getByRole('button', { name: new RegExp('^' + name + ' · ') })
+    : page.getByRole('button', { name, exact: true })
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true })
 
 test('任職、項目、技能和證據之間可互相追溯', async ({ page, isMobile }) => {

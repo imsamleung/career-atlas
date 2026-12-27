@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Snapshot } from '../shared/model.ts'
 import { checks } from './checks.ts'
-import { hasContact, requireApproval } from './disclosure.ts'
+import { approvalIssue, hasContact, preloadApprovals } from './disclosure.ts'
 import { claimLinks, read } from './reader.ts'
 import { reference, resumeData } from './selection.ts'
 import type { Library } from './library.ts'
@@ -60,12 +60,15 @@ export function snapshot(db: Library, location: Snapshot['location'] = 'external
     ...guides,
   ]
   const selection = resumeData(db)
+  const head = preloadApprovals(db)
   const records = [...db.records.values()].filter(
     (r) => !['website-project', 'positioning', 'navigation'].includes(r.type),
   )
   const data = {
     location,
     vaultTag: db.vault.id.slice(0, 8),
+    vaultKey: createHash('sha256').update(db.vault.id).digest('hex'),
+    siteIssue: db.siteIssue,
     defaultPosition: db.vault.default_position ?? null,
     versioned: db.history.versioned,
     hasSiteGuide: db.of('navigation').length > 0,
@@ -98,20 +101,12 @@ export function snapshot(db: Library, location: Snapshot['location'] = 'external
     sites: db.of('website-project').map((d) => {
       const project = db.record(d.source_project_id, 'project')
       let current = false
-      let issue: string | undefined
+      const issue = approvalIssue(db, d, head)
       if (d.source_revision && db.history.versioned) {
         try {
           current = db.history.project(d.source_revision, project) === read(db.root, project.path)
         } catch (error) {
           if (!(error instanceof DataError)) throw error
-        }
-      }
-      if (d.visibility === 'public') {
-        try {
-          requireApproval(db, d)
-        } catch (error) {
-          if (!(error instanceof DataError)) throw error
-          issue = error.message
         }
       }
       return {
@@ -132,9 +127,9 @@ export function snapshot(db: Library, location: Snapshot['location'] = 'external
       ...reference(d),
       subject: d.subject_id,
       claims: d.bullet_ids,
-      level: d.evidence_status,
+      level: db.evidenceLevel(d),
       reviewed: d.reviewed_on,
-      verified: d.verified_on,
+      verified: db.evidenceLevel(d) === 'verified' ? d.verified_on : null,
       review: db.reviews.get(d.id),
       details: notes(d.body),
     })),
@@ -147,6 +142,5 @@ export function snapshot(db: Library, location: Snapshot['location'] = 'external
       info: `${suspended.length} 份已標為公開的網站案例須重新核對，詳見網站案例頁。`,
     }
   }
-  const stamp = createHash('sha256').update(db.vault.id).update(JSON.stringify(data)).digest('hex')
-  return { ...data, stamp }
+  return { ...data, stamp: db.sourceStamp }
 }

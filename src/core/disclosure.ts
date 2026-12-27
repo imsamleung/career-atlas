@@ -1,5 +1,5 @@
-import { normalized, ensure, type Doc } from './schema.ts'
-import { read, splitMarkdown } from './reader.ts'
+import { DataError, normalized, ensure, type Doc } from './schema.ts'
+import { parseRecord, read, splitMarkdown } from './reader.ts'
 import type { Library } from './library.ts'
 
 function nameMatch(text: string, term: string) {
@@ -21,20 +21,44 @@ export function hasContact(input: string) {
   return /(?:^|[^\p{L}\d])(?:\+\s*)?\(?(?:\d[\s().-]*){7,14}\d(?!\d)/u.test(withoutDates)
 }
 
+type DisplayField = 'employer' | 'profile' | 'display' | { measurement: string }
 // These checks supplement manual review. Only explicit output fields pass through here.
 export function guardText(companies: Doc<'employer'>[], projects: Doc<'project'>[]) {
   const clients = projects.flatMap((p) => p.private_terms).map(normalized)
-  const terms = [
-    ...new Set([...clients, ...companies.flatMap((c) => [c.title, ...c.private_terms]).map(normalized)]),
-  ]
-  return (text: string, path: string, employer = false) => {
-    const value = normalized(text)
+  const aliases = companies.flatMap((c) => c.private_terms).map(normalized)
+  const titles = companies.map((c) => normalized(c.title))
+  const terms = [...new Set([...clients, ...aliases, ...titles])]
+  return (text: string, path: string, field: DisplayField = 'display') => {
+    const raw = normalized(text.replace(/[\u200b\u00ad\ufeff]/g, ''))
+    const measure = typeof field === 'object' ? field.measurement : undefined
+    const value = measure ? raw.replace('{{measurement}}', measure) : raw
+    // A verified decimal can have more than seven digits. Keep the phone
+    // heuristic for adjacent numbers without treating that decimal as a phone.
+    const contact =
+      measure && measure.replace(/\D/g, '').length > 7
+        ? raw.replace('{{measurement}}', measure.replace(/\D/g, '').slice(0, 7))
+        : value
+    // A sole trader may use their own name. This exception never applies to
+    // aliases, clients, other employers, sentences or public cases.
+    const blocked =
+      field === 'employer'
+        ? clients
+        : field === 'profile'
+          ? [
+              ...clients,
+              ...aliases,
+              ...titles.filter(
+                (title, i) =>
+                  title !== value || !companies[i].roles.some((role) => role.engagement === 'self-employed'),
+              ),
+            ]
+          : terms
     const forbidden = /[<>]|\]\(|\d+\s*%/
     ensure(
       value &&
-        !hasContact(value) &&
-        !forbidden.test(value) &&
-        !(employer ? clients : terms).some((term) => nameMatch(value, term)),
+        !hasContact(contact) &&
+        !forbidden.test(raw) &&
+        !blocked.some((term) => nameMatch(value, term)),
       `${path} 含須檢查的名稱、聯絡資料、連結或百分比`,
     )
   }
@@ -63,7 +87,9 @@ export function validatePage(db: Library, page: Doc<'website-project'>) {
   )
   const display = siteFields(page)
   ensure(display.body, `${label} 案例缺少正文`)
-  for (const field of [display.slug, display.title, display.description, ...display.body.split(/\n+/)]) {
+  // A soft line break can render as a space or disappear (notably in CJK).
+  const joined = display.body.replace(/[ \t]*\n[ \t]*/g, '')
+  for (const field of new Set([display.slug, display.title, display.description, display.body, joined])) {
     db.safe(field, label)
     db.safe(field.replaceAll('-', ' '), label)
     ensure(
@@ -121,28 +147,85 @@ function checkVersions(db: Library, page: Doc<'website-project'>) {
   for (const id of page.bullet_ids) ensure(!db.blocked(id), `${label} 原句 ${id} 不可輸出`)
 }
 
-export function requireApproval(db: Library, page: Doc<'website-project'>) {
+// One snapshot can share a source commit and review commit across many pages.
+// Fall back to independent checks if a pin is missing so the browser can
+// identify the affected page. Preloading never authorizes a release.
+export function preloadApprovals(db: Library) {
+  const pages = db.of('website-project').filter((p) => p.source_revision || p.visibility === 'public')
+  if (pages.length < 2 || !db.history.versioned) return
+  try {
+    const head = db.history.head()
+    const files: { ref: string; path: string }[] = []
+    for (const page of pages) {
+      if (page.source_revision)
+        files.push({
+          ref: db.history.revision(page.source_revision),
+          path: db.record(page.source_project_id, 'project').path,
+        })
+      if (page.visibility !== 'public') continue
+      files.push({ ref: head, path: page.path })
+      if (page.reviewed_revision)
+        files.push({ ref: db.history.revision(page.reviewed_revision), path: page.path })
+    }
+    db.history.prefetch(files)
+    return head
+  } catch (error) {
+    if (!(error instanceof DataError)) throw error
+  }
+}
+
+export function requireApproval(db: Library, page: Doc<'website-project'>, head = 'HEAD') {
   ensure(page.visibility === 'public', '未獲公開批准')
   checkVersions(db, page)
   const content = read(db.root, page.path)
-  ensure(db.history.file('HEAD', page.path) === content, `${page.path} 有未提交的修改，須重新審閱`)
+  ensure(
+    JSON.stringify(parseRecord(content, page.path)) === JSON.stringify(page),
+    `${page.path} 已更新，請重新載入`,
+  )
+  const issue = `${page.path} 未提交或與提交內容不符，請核對批准內容及換行格式`
+  let committed: string
+  try {
+    committed = db.history.file(head, page.path)
+  } catch (error) {
+    if (!(error instanceof DataError)) throw error
+    throw new DataError(issue)
+  }
+  ensure(committed === content, issue)
+}
+
+// Review screens keep a suspended page visible for repair. Actual exports
+// always run requireApproval again and fail the entire requested output.
+export function approvalIssue(db: Library, page: Doc<'website-project'>, head?: string) {
+  if (page.visibility !== 'public') return
+  try {
+    requireApproval(db, page, head)
+  } catch (error) {
+    if (!(error instanceof DataError)) throw error
+    return error.message
+  }
 }
 
 export function release(db: Library, slug: string) {
   ensure(db.scope === 'site', '公開匯出必須使用獨立網站讀取範圍')
   const page = db.of('website-project').find((p) => p.slug === slug)
   ensure(page?.visibility === 'public', '案例不存在或未獲公開批准')
+  return approvedFields(db, page)
+}
+
+function approvedFields(db: Library, page: Doc<'website-project'>, head?: string) {
   validatePage(db, page)
-  requireApproval(db, page)
+  requireApproval(db, page, head)
   return siteFields(page)
 }
 
 // Return the complete approved set in a stable order. A failed review aborts the entire export.
 export function siteBundle(db: Library) {
   ensure(db.scope === 'site', '公開匯出必須使用獨立網站讀取範圍')
+  const head = preloadApprovals(db)
   const projects = db
     .of('website-project')
     .filter((p) => p.visibility === 'public')
-    .map((p) => release(db, p.slug))
+    .map((p) => approvedFields(db, p, head))
+  ensure(!head || db.history.head() === head, '網站提交已更新，請重新核對後再匯出')
   return { version: 1 as const, projects }
 }
