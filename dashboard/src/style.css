@@ -6,6 +6,8 @@
   src: url('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2') format('woff2');
 }
 :root {
+  --topbar-height: 65px;
+  scroll-padding-top: calc(var(--topbar-height) + 3px);
   --ink: #1b2439;
   --ink2: #38445a;
   --muted: #53617a;
@@ -405,7 +407,7 @@ button.mobile,
   margin-top: 1px;
 }
 .topbar {
-  height: 65px;
+  height: var(--topbar-height);
   position: sticky;
   top: 0;
   background: #fffffffa;
@@ -1655,6 +1657,9 @@ dialog::backdrop {
   }
 }
 @media (max-width: 830px) {
+  :root {
+    --topbar-height: 58px;
+  }
   .main {
     padding: 23px 18px 40px;
     gap: 16px;
@@ -1712,7 +1717,6 @@ dialog::backdrop {
     font-size: 11px;
   }
   .topbar {
-    height: 58px;
     gap: 11px;
   }
 }

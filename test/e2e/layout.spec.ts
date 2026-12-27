@@ -143,6 +143,7 @@ test('各方向的預設選材列印只含成稿，檢查 A4 頁數', async ({ p
       await select.selectOption(key)
       await page.emulateMedia({ media: 'print' })
       await expect(page.locator('.paper')).toBeVisible()
+      await expect(page.locator('.paper')).toHaveCSS('font-variant-ligatures', 'none')
       await expect(page.locator('.chooser')).toBeHidden()
       await expect(page.locator('.topbar')).toBeHidden()
       await expect(page.locator('body')).not.toContainText(/私人工作區|選材原句|定稿前核對|編輯器|追溯原句/, {
@@ -150,8 +151,12 @@ test('各方向的預設選材列印只含成稿，檢查 A4 頁數', async ({ p
       })
       await page.evaluate(() => document.fonts.ready)
       if (browserName === 'chromium') {
-        const pdf = await page.pdf({ format: 'A4', preferCSSPageSize: true })
-        const count = pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length ?? 0
+        const pdf = await page.pdf({ format: 'A4', preferCSSPageSize: true, displayHeaderFooter: true })
+        const raw = pdf.toString('latin1')
+        const title = name === '完整 CV' ? 'CV' : 'Resume'
+        expect(raw.match(/\/Title\s*\(([^)]*)\)/)?.[1]).toBe(title)
+        await expect(page).toHaveTitle('履歷編輯器 · Career Atlas')
+        const count = raw.match(/\/Type\s*\/Page\b/g)?.length ?? 0
         expect(count).toBeGreaterThan(0)
         expect.soft(count, key + ' ' + name).toBeLessThanOrEqual(name === '完整 CV' ? 2 : 1)
       }

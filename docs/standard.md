@@ -226,6 +226,8 @@ Set `bullet_ids` to the primary selection, `cv_extra_ids` to additions and `alte
 
 `--json` returns `name`, `summary`, `skills`, `experience`, `education` and `languages`. Real employer names are present. No contact file is included. Confirmed contact details can be added separately when finalizing an application.
 
+Use the editor's print button to recheck the current sources before printing. The browser shortcut prints the open view without that check. The editor requests the document title `Resume` or `CV` and uses system fonts for print. Check the saved PDF for page breaks, browser headers and URLs before sending it. See the [print checklist](maintenance.md#print).
+
 Education displays a range when both dates are known, `Jun 2025` for an end month alone and `Started Sep 2023` for a start month alone. With neither date, the period is omitted. The tool never infers present enrolment.
 
 For reproducible selections, initialize Git in the **private vault** and commit its sources. `--manifest` requires clean `career-vault.yml` and source folders 00–07. It prints a private Markdown selection with the source Git revision, local selection date, format, target and ordered IDs. Save it under `08-cv/` using the suggested filename and commit it separately. It records the chosen source material. Preserve a separate copy of the final delivered file if you need exact typography or later edits.

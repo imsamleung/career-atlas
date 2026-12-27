@@ -42,9 +42,37 @@ async function observeOutput(page: Page) {
     })
     window.print = () => {
       document.documentElement.dataset.printed = document.querySelector('.paper')?.textContent ?? ''
+      document.documentElement.dataset.printTitle = document.title
     }
   })
 }
+
+test('履歷列印只交付中性文件標題，取消或發生錯誤後還原分頁', async ({ page }) => {
+  await observeOutput(page)
+  await page.goto('/#builder')
+  const print = button(page, '列印 / PDF')
+  const title = '履歷編輯器 · Career Atlas'
+  await expect(page).toHaveTitle(title)
+  for (const [format, name] of [
+    ['精簡 résumé', 'Resume'],
+    ['完整 CV', 'CV'],
+  ]) {
+    await button(page, format).click()
+    await print.click()
+    await expect(page.locator('html')).toHaveAttribute('data-print-title', name)
+    await expect(page).toHaveTitle(title)
+  }
+  await expect(print).toHaveAccessibleDescription(/頁首.*頁尾/)
+  await page.evaluate(() => {
+    window.print = () => {
+      throw new Error('列印服務暫停')
+    }
+  })
+  await print.click()
+  await expect(page.getByRole('alert')).toContainText('列印服務暫停')
+  await expect(page).toHaveTitle(title)
+  await expect(print).toBeEnabled()
+})
 
 test('複製與列印均核對本機當前版本，爭議會阻止所有成稿輸出', async ({ page, isMobile }) => {
   await withSample(async (url, root) => {
@@ -229,6 +257,47 @@ test('暫存欄位、技能和多行私人分工，返回時不沿用舊確認�
   await switchKind(page, '技能')
   await expect(field(page, 'title')).toHaveValue('')
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0)
+})
+
+test('放大後反向回到矩陣欄名，固定工具列不會遮住焦點', async ({ page }) => {
+  // Approximate the visible area of a 1280px Chrome window at 400% zoom.
+  await page.setViewportSize({ width: 320, height: 322 })
+  await page.goto('/#skills')
+  const project = page.locator('.matrix thead button').last()
+  const first = page.locator('.matrix tbody button').first()
+  const visible = () =>
+    project.evaluate((button) => {
+      const r = button.getBoundingClientRect()
+      const top = document.querySelector('.topbar')!.getBoundingClientRect().bottom
+      return (
+        document.activeElement === button &&
+        r.top >= top &&
+        r.bottom <= innerHeight &&
+        [r.left + 2, r.right - 2].every((x) =>
+          [r.top + 2, r.bottom - 2].every((y) => button.contains(document.elementFromPoint(x, y))),
+        )
+      )
+    })
+  await first.focus()
+  await expect(first).toBeFocused()
+  // Scroll the page independently of the inner table, as in the Chrome reproduction.
+  await page.locator('.matrix-wrap').evaluate((wrap) => {
+    window.scrollBy(0, wrap.getBoundingClientRect().top - 22)
+  })
+  await page.keyboard.press('Shift+Tab')
+  await expect(project).toBeFocused()
+  await expect.poll(visible).toBe(true)
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.inspector')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect.poll(visible).toBe(true)
+  // Zooming again while a column is focused does not fire another focus event.
+  await page.setViewportSize({ width: 1280, height: 980 })
+  await expect.poll(visible).toBe(true)
+  await page.setViewportSize({ width: 320, height: 322 })
+  await expect.poll(visible).toBe(true)
+  await page.keyboard.press('Tab')
+  await expect(first).toBeFocused()
 })
 
 test('技能矩陣的鍵盤焦點不被固定欄蓋住，關閉詳情和搜尋後回到操作位置', async ({ page }) => {

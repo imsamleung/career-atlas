@@ -1,4 +1,4 @@
-import { useState, type FocusEvent } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -157,12 +157,14 @@ export function Projects() {
 
 // Native tab scrolling can leave a focused button behind either sticky header.
 // Use the actual header sizes, including at high zoom or with long skill names.
-function revealCell(event: FocusEvent<HTMLDivElement>) {
-  const wrap = event.currentTarget
-  const target = event.target
+function revealCell(target: Element | null) {
   if (!(target instanceof HTMLButtonElement)) return
+  const wrap = target.closest('.matrix-wrap')
+  if (!wrap) return
   requestAnimationFrame(() => {
     if (document.activeElement !== target) return
+    // Scroll the outer page past the app bar before adjusting the table's own sticky cells.
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     const corner = wrap.querySelector('thead th')?.getBoundingClientRect()
     if (!corner) return
     const bounds = wrap.getBoundingClientRect()
@@ -182,6 +184,11 @@ function revealCell(event: FocusEvent<HTMLDivElement>) {
 
 export function Skills() {
   const { data, inspect, capture } = useAtlas()
+  useEffect(() => {
+    const resize = () => revealCell(document.activeElement)
+    window.addEventListener('resize', resize)
+    return () => window.removeEventListener('resize', resize)
+  }, [])
   const [query, search] = useState('')
   const [group, setGroup] = useState('')
   const [filter, setFilter] = useState('')
@@ -262,7 +269,7 @@ export function Skills() {
           <span>數字為相關任職、學業項目及原句數量</span>
         </div>
         {rows.length ? (
-          <div className="matrix-wrap" onFocusCapture={revealCell}>
+          <div className="matrix-wrap" onFocusCapture={(event) => revealCell(event.target)}>
             <table className="matrix" aria-label="技能與項目實作、背景及原句數量">
               <thead>
                 <tr>

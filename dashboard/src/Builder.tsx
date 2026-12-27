@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowDown,
@@ -101,6 +101,38 @@ export function Paper({ packet: p }: { packet: Packet }) {
 
 type Output = 'markdown' | 'json' | 'manifest'
 
+// Set the title before handing off to Chrome (filename) and for native
+// browser print events (PDF metadata). Either path may end in cancellation.
+function useApplicationPrint(format: Format) {
+  const previous = useRef<string | null>(null)
+  const begin = useCallback(() => {
+    previous.current ??= document.title
+    document.title = format === 'cv' ? 'CV' : 'Resume'
+  }, [format])
+  const restore = useCallback(() => {
+    if (previous.current === null) return
+    document.title = previous.current
+    previous.current = null
+  }, [])
+  useLayoutEffect(() => {
+    window.addEventListener('beforeprint', begin)
+    window.addEventListener('afterprint', restore)
+    return () => {
+      window.removeEventListener('beforeprint', begin)
+      window.removeEventListener('afterprint', restore)
+      restore()
+    }
+  }, [begin, restore])
+  return () => {
+    begin()
+    try {
+      window.print()
+    } finally {
+      restore()
+    }
+  }
+}
+
 function ChoiceRow({ claim, reason }: { claim: Claim; reason: string }) {
   const { choice, setChoice, inspect, data } = useAtlas()
   const chosen = choice.ids.includes(claim.id)
@@ -201,6 +233,7 @@ export function Builder({ all }: { all: boolean }) {
   const [mobile, showMobile] = useState<'edit' | 'paper'>('edit')
   const p = data.positions.find((p) => p.key === choice.key)!
   const { draft, error } = preview(data, choice)
+  const printApplication = useApplicationPrint(choice.format)
   const active = useRef<AbortController | null>(null)
   useLayoutEffect(() => {
     // Navigation, a reload, or any edit cancels a pending handoff, including
@@ -272,7 +305,7 @@ export function Builder({ all }: { all: boolean }) {
       } else {
         const file = await validated
         if (signal.aborted) return
-        if (output === 'print') window.print()
+        if (output === 'print') printApplication()
         else {
           fileText(file.filename, file.text)
           toast(output === 'manifest' ? '清單已下載，核對後可存入經歷庫的 08-cv/' : '履歷草稿已下載')
@@ -294,9 +327,22 @@ export function Builder({ all }: { all: boolean }) {
   }
   return (
     <>
-      <Heading title="履歷編輯器" description="勾選英文原句，按實際任期分組。聯絡資料在定稿時另加。">
+      <Heading
+        title="履歷編輯器"
+        description={
+          <>
+            按任期整理英文原句，定稿時另加聯絡資料。
+            <span id="print-tip">若列印預覽出現網址，請關閉「頁首及頁尾」。</span>
+          </>
+        }
+      >
         <div className="action-row">
-          <button className="btn print-btn" disabled={locked} onClick={() => void save('print')}>
+          <button
+            className="btn print-btn"
+            aria-describedby="print-tip"
+            disabled={locked}
+            onClick={() => void save('print')}
+          >
             <Printer size={15} />
             列印 / PDF
           </button>
