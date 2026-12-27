@@ -1,0 +1,545 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, ChevronLeft, Download, FileText, LockKeyhole, Plus, X } from 'lucide-react'
+import { months, reviewLabels, evidenceLabels, type Project } from '../../src/shared/model.ts'
+import { claimById, compactTitle, conflict, fileText, request, useAtlas, type Panel } from './context.ts'
+import {
+  Badge,
+  ClaimRows,
+  ClaimTags,
+  Code,
+  CopyButton,
+  DeliveryBadge,
+  DetailLink,
+  FileRef,
+  Notes,
+  SkillTags,
+} from './ui.tsx'
+import { QuickSearch } from './Explorer.tsx'
+
+function Block({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <section className="detail-block">
+      <h3>{label}</h3>
+      {children}
+    </section>
+  )
+}
+function JobDetail({ id }: { id: string }) {
+  const { data, inspect } = useAtlas()
+  const job = data.jobs.find((j) => j.id === id)!
+  const projects = data.projects.filter((p) => p.roleIds.includes(id))
+  const shared = data.claims.filter((c) => c.roleId === id && c.sourceId === job.employerId)
+  return (
+    <>
+      <h2>{job.title}</h2>
+      <p>
+        {job.company} · {months(job)}
+      </p>
+      <FileRef path={job.source.path} />
+      <Block label="項目及本職位的分工">
+        {projects.map((p) => (
+          <DetailLink
+            key={p.id}
+            name={p.code + ' · ' + p.title}
+            sub={data.claims
+              .filter((c) => c.sourceId === p.id && c.roleId === id)
+              .map((c) => c.id)
+              .join('、')}
+            onClick={() => inspect('project', p.id)}
+          />
+        ))}
+        {shared.length > 0 && <ClaimRows items={shared} />}
+      </Block>
+      {!!job.skills.length && (
+        <Block label="職位層面的技能">
+          <SkillTags ids={job.skills} />
+        </Block>
+      )}
+      <Block label="僱主任職紀錄">
+        <Notes text={data.notes[job.employerId]} />
+      </Block>
+    </>
+  )
+}
+function ProjectDetail({ project: p }: { project: Project }) {
+  const { data, inspect } = useAtlas()
+  const company = data.jobs.find((j) => j.employerId === p.employerId)!
+  const evidence = data.evidence.filter((e) => e.subject === p.id)
+  const claims = data.claims.filter((c) => c.sourceId === p.id)
+  const [part, view] = useState('claims')
+  return (
+    <>
+      <div className="detail-meta">
+        <Code>{p.code}</Code>
+        <DeliveryBadge state={p.delivery} />
+        <Badge>{reviewLabels[p.status]}</Badge>
+      </div>
+      <h2>{p.title}</h2>
+      <p>
+        {[company.company, p.role, p.launch && (p.approximate ? '約 ' : '') + p.launch + ' 上線']
+          .filter(Boolean)
+          .join(' · ')}
+      </p>
+      <FileRef path={p.path} />
+      <div className="segments tabs" aria-label="項目內容">
+        {[
+          ['claims', '原句 ' + claims.length],
+          ['detail', '工作紀錄'],
+          ['skills', '技能 ' + p.skills.length],
+          ['evidence', '佐證'],
+        ].map(([id, label]) => (
+          <button key={id} aria-pressed={part === id} onClick={() => view(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {part === 'claims' &&
+        p.roleIds.map((rid) => {
+          const job = data.jobs.find((j) => j.id === rid)!
+          const rows = claims.filter((c) => c.roleId === rid)
+          return (
+            <Block key={rid} label={job.title}>
+              <button className="inline-action" onClick={() => inspect('job', rid)}>
+                {months(job)} · 查看任職
+              </button>
+              {rows.length ? <ClaimRows items={rows} /> : <p>尚未收錄原句</p>}
+            </Block>
+          )
+        })}
+      {part === 'detail' && <Notes text={data.notes[p.id]} />}
+      {part === 'skills' && (
+        <>
+          <Block label="直接使用">
+            <SkillTags ids={p.skills} />
+          </Block>
+          <Block label="背景技術 · 不列為個人實作">
+            {p.background.length ? <SkillTags ids={p.background} /> : <p>未記錄背景技術</p>}
+          </Block>
+        </>
+      )}
+      {part === 'evidence' && (
+        <>
+          <Block label="成果與證據">
+            {evidence.map((e) => (
+              <DetailLink
+                key={e.id}
+                name={e.title}
+                sub={evidenceLabels[e.level]}
+                onClick={() => inspect('evidence', e.id)}
+              />
+            ))}
+            {!evidence.length && <p>此項目未另建成果紀錄。</p>}
+          </Block>
+          {p.review && (
+            <Block label="技術核對">
+              <ReviewLink path={p.review} />
+            </Block>
+          )}
+        </>
+      )}
+    </>
+  )
+}
+function ReviewLink({ path }: { path: string }) {
+  const { data, inspect } = useAtlas()
+  const r = data.reviews.find((r) => r.path === path.split('#')[0])
+  return r ? (
+    <DetailLink name={r.title} sub={path} onClick={() => inspect('notes', r.id)} />
+  ) : (
+    <FileRef path={path} />
+  )
+}
+function ClaimDetail({ id }: { id: string }) {
+  const { data, choice, inspect, builder, setChoice, toast, capture } = useAtlas()
+  const claim = claimById(data, id)
+  const job = data.jobs.find((j) => j.id === claim.roleId)
+  const project = data.projects.find((p) => p.id === claim.sourceId)
+  const used = choice.ids.includes(id)
+  const conflicts = conflict(claim, choice)
+  const evidence = data.evidence.filter((e) => e.claims.includes(id))
+  const position = data.positions.find((p) => p.key === choice.key)
+  return (
+    <>
+      <div className="detail-meta">
+        <Code>{id}</Code>
+        <Badge>{reviewLabels[claim.status]}</Badge>
+      </div>
+      <blockquote lang="en">
+        {claim.text}
+        <CopyButton text={claim.text} label="複製英文原句" />
+      </blockquote>
+      {claim.blocked ? (
+        <p className="warning">{claim.blocked}</p>
+      ) : !position ? (
+        <button className="btn primary" onClick={() => capture('position', [id])}>
+          用這句建立求職方向
+        </button>
+      ) : (
+        <div className="add-claim">
+          <p>
+            {compactTitle(position)} · {choice.format === 'cv' ? '完整 CV' : '精簡 résumé'}
+          </p>
+          <div className="action-row">
+            <button
+              className="btn primary"
+              onClick={() => {
+                if (used) {
+                  builder()
+                  return
+                }
+                setChoice({ ...choice, ids: [...choice.ids.filter((key) => !conflicts.includes(key)), id] })
+                toast('已加入 ' + id)
+              }}
+            >
+              {used ? <FileText size={15} /> : <Plus size={16} />}
+              {used ? '查看已選履歷' : conflicts.length ? '替換 ' + conflicts.join('、') : '加入履歷'}
+            </button>
+          </div>
+        </div>
+      )}
+      <Block label="任職與來源">
+        {job && (
+          <DetailLink
+            name={job.title}
+            sub={job.company + ' · ' + months(job)}
+            onClick={() => inspect('job', job.id)}
+          />
+        )}
+        {project && (
+          <DetailLink
+            name={project.title}
+            sub={claim.title ?? ''}
+            onClick={() => inspect('project', project.id)}
+          />
+        )}
+        <FileRef path={claim.path + '#cv-bullets'} />
+      </Block>
+      <Block label="原句直接支持的技能">
+        <SkillTags ids={claim.skills} />
+      </Block>
+      {!!claim.exclusive.length && (
+        <Block label="同一主張只能擇一">
+          <ClaimTags ids={claim.exclusive} />
+        </Block>
+      )}
+      {!!evidence.length && (
+        <Block label="證據">
+          {evidence.map((e) => (
+            <DetailLink
+              key={e.id}
+              name={e.title}
+              sub={evidenceLabels[e.level]}
+              onClick={() => inspect('evidence', e.id)}
+            />
+          ))}
+        </Block>
+      )}
+      <Block label="採用方向">
+        {data.positions.map((p) => {
+          const use = p.primary.includes(id)
+            ? '首選'
+            : p.extra.includes(id)
+              ? '長版增補'
+              : p.alternatives.includes(id)
+                ? '可替換'
+                : ''
+          return use ? (
+            <DetailLink
+              key={p.key}
+              name={compactTitle(p)}
+              tag={<Badge>{use}</Badge>}
+              onClick={() => builder(p.key)}
+            />
+          ) : null
+        })}
+        {!data.positions.some((p) => [...p.primary, ...p.extra, ...p.alternatives].includes(id)) && (
+          <p>尚未列入預設選材。</p>
+        )}
+      </Block>
+    </>
+  )
+}
+
+function SkillDetail({ id }: { id: string }) {
+  const { data, inspect } = useAtlas()
+  const skill = data.skills.find((s) => s.id === id)!
+  const projects = data.projects.filter((p) => p.skills.includes(id))
+  const context = data.projects.filter((p) => p.background.includes(id))
+  const roles = data.jobs.filter((j) => j.skills.includes(id))
+  const academics = data.academics.filter((a) => a.skills.includes(id) || a.background.includes(id))
+  const claims = data.claims.filter((c) => c.skills.includes(id))
+  return (
+    <>
+      <h2>{skill.name}</h2>
+      <p>
+        {skill.group} · {id}
+      </p>
+      {data.skillNotes[id] !== '—' && <Notes text={data.skillNotes[id]} />}
+      <Block label="直接實作及任職">
+        {projects.map((p) => (
+          <DetailLink key={p.id} name={p.code + ' · ' + p.title} onClick={() => inspect('project', p.id)} />
+        ))}
+        {roles.map((j) => (
+          <DetailLink key={j.id} name={j.title} sub={j.company} onClick={() => inspect('job', j.id)} />
+        ))}
+        {!projects.length && !roles.length && <p>暫無直接工作紀錄。</p>}
+      </Block>
+      {!!context.length && (
+        <Block label="僅屬項目背景">
+          {context.map((p) => (
+            <DetailLink key={p.id} name={p.title} onClick={() => inspect('project', p.id)} />
+          ))}
+        </Block>
+      )}
+      {!!academics.length && (
+        <Block label="學業項目">
+          {academics.map((p) => (
+            <DetailLink
+              key={p.id}
+              name={p.title}
+              sub={p.skills.includes(id) ? '實作' : '背景'}
+              onClick={() => inspect('notes', p.id)}
+            />
+          ))}
+        </Block>
+      )}
+      <Block label={'支持這項技能的原句 · ' + claims.length}>
+        {claims.length ? <ClaimRows items={claims} /> : <p>暫無對應原句，不會自動列入履歷。</p>}
+      </Block>
+    </>
+  )
+}
+
+function EvidenceDetail({ id }: { id: string }) {
+  const { data, inspect } = useAtlas()
+  const item = data.evidence.find((e) => e.id === id)!
+  const subject = [...data.projects, ...data.academics].find((p) => p.id === item.subject)
+  return (
+    <>
+      <div className="detail-meta">
+        <Badge tone="amber">{evidenceLabels[item.level]}</Badge>
+        <Badge>{reviewLabels[item.status]}</Badge>
+      </div>
+      <h2>{item.title}</h2>
+      <p>
+        審閱 {item.reviewed ?? '未記錄'} · 整項核實 {item.verified ?? '尚未完成'}
+      </p>
+      <FileRef path={item.path} />
+      {subject && (
+        <DetailLink
+          name={subject.title}
+          onClick={() => inspect('code' in subject ? 'project' : 'notes', subject.id)}
+        />
+      )}
+      {!!item.claims.length && (
+        <Block label="引用原句">
+          <ClaimTags ids={item.claims} />
+        </Block>
+      )}
+      <Block label="依據及限制">
+        <Notes text={item.details} />
+      </Block>
+      {item.review && <ReviewLink path={item.review} />}
+    </>
+  )
+}
+function SiteDetail({ id }: { id: string }) {
+  const { data, inspect, toast } = useAtlas()
+  const site = data.sites.find((s) => s.slug === id)!
+  const source = data.projects.find((p) => p.id === site.project)!
+  const allowed = site.ready
+  return (
+    <>
+      <h2>{site.title}</h2>
+      <FileRef path={site.path} />
+      <Block label="公開前核對">
+        <p>{site.current ? '來源與指定版本一致' : '來源未鎖定或已變更，須重新審閱'}</p>
+        {site.issue && <p className="warning">{site.issue}</p>}
+        <p>
+          {site.reviewed ? '批准日期 ' + site.reviewed : '尚未經本人批准'} {site.gaps.join('、')}
+        </p>
+        <button
+          disabled={!allowed}
+          className="btn primary"
+          onClick={async () => {
+            try {
+              const content = await request('site/' + site.slug)
+              fileText(site.slug + '.json', JSON.stringify(content, null, 2))
+            } catch (e) {
+              toast(e instanceof Error ? e.message : '無法匯出')
+            }
+          }}
+        >
+          {allowed ? <Download size={16} /> : <LockKeyhole size={16} />}
+          {allowed ? '匯出已批准案例' : '尚未開放匯出'}
+        </button>
+      </Block>
+      <Block label="來源項目">
+        <DetailLink name={source.title} onClick={() => inspect('project', source.id)} />
+      </Block>
+      <Block label="依據">
+        <ClaimTags ids={site.claims} />
+      </Block>
+    </>
+  )
+}
+
+function SourceDetail({ id }: { id: string }) {
+  const { data, inspect, go } = useAtlas()
+  const issue = data.decisions.find((i) => i.code === id)
+  if (issue)
+    return (
+      <>
+        <h2>{issue.code} · 待確認</h2>
+        <p>{issue.description}</p>
+        <FileRef path={'00-governance/decisions.md#' + id.toLowerCase()} />
+        {data.sites
+          .filter((s) => s.gaps.includes(id))
+          .map((s) => (
+            <DetailLink key={s.slug} name={s.title} onClick={() => inspect('website', s.slug)} />
+          ))}
+        {data.pending
+          .filter((p) => p.gaps.includes(id))
+          .map((p) => (
+            <DetailLink key={p.id} name={p.title} onClick={() => inspect('source', p.id)} />
+          ))}
+      </>
+    )
+  const doc = [...data.pending, ...data.academics, ...data.reviews, ...data.guides].find((r) => r.id === id)
+  if (!doc) return <p>未找到相應資料。</p>
+  const evidence = data.evidence.find((e) => e.id === id)
+  if (evidence) return <EvidenceDetail id={id} />
+  const guide = data.guides.find((g) => g.id === id)
+  return (
+    <>
+      <h2>{doc.title}</h2>
+      <FileRef path={doc.path} />
+      {'status' in doc && <Badge>{reviewLabels[doc.status]}</Badge>}
+      {guide && guide.claims.length > 0 && (
+        <Block label="面試例子與履歷原句">
+          <ClaimTags ids={guide.claims} />
+        </Block>
+      )}
+      {data.notes[id] ? (
+        <Notes text={data.notes[id]} />
+      ) : (
+        <p>請在所列 Markdown 檔核對資料及來源，確認後再更新狀態。</p>
+      )}
+      {data.jobs
+        .filter((j) => j.employerId === id)
+        .map((j) => (
+          <DetailLink key={j.id} name={j.title} sub={months(j)} onClick={() => inspect('job', j.id)} />
+        ))}
+      {data.projects.some((p) => p.id === id) && (
+        <DetailLink name="查看項目" onClick={() => inspect('project', id)} />
+      )}
+      {doc.path.includes('/catalog.md') && <DetailLink name="查看技能矩陣" onClick={() => go('skills')} />}
+    </>
+  )
+}
+
+const titles = {
+  project: '項目詳情',
+  job: '任職詳情',
+  skill: '技能詳情',
+  claim: '履歷原句',
+  evidence: '證據詳情',
+  notes: '來源紀錄',
+  website: '網站案例',
+  search: '搜尋工作經歷庫',
+  source: '待覆核資料',
+}
+function content({ type, id }: Panel, projects: Project[]) {
+  switch (type) {
+    case 'source':
+    case 'notes':
+      return <SourceDetail id={id} />
+    case 'project':
+      return <ProjectDetail project={projects.find((p) => p.id === id)!} />
+    case 'claim':
+      return <ClaimDetail id={id} />
+    case 'skill':
+      return <SkillDetail id={id} />
+    case 'job':
+      return <JobDetail id={id} />
+    case 'evidence':
+      return <EvidenceDetail id={id} />
+    case 'website':
+      return <SiteDetail id={id} />
+  }
+}
+export function Inspector({
+  panel,
+  canGoBack,
+  back,
+  close,
+  notice,
+}: {
+  panel: Panel
+  canGoBack: boolean
+  back: () => void
+  close: () => void
+  notice: string
+}) {
+  const { data } = useAtlas()
+  const ref = useRef<HTMLDialogElement>(null)
+  const [term, change] = useState('')
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  useEffect(() => {
+    const dialog = ref.current!
+    dialog.querySelector('.inspector-body')?.scrollTo(0, 0)
+    const target =
+      dialog.querySelector<HTMLElement>('[data-focus]') ?? dialog.querySelector<HTMLElement>('.close-panel')
+    target?.focus()
+  }, [panel])
+  return (
+    <dialog
+      className={'inspector ' + (panel.type === 'search' ? 'search-dialog' : '')}
+      ref={ref}
+      aria-label={titles[panel.type]}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
+      onClick={(e) => {
+        if (e.target === ref.current) close()
+      }}
+    >
+      <div className="inspector-shell">
+        <div className="inspector-header">
+          {canGoBack && (
+            <button className="icon" onClick={back} aria-label="返回上一層">
+              <ChevronLeft size={20} />
+            </button>
+          )}
+          <strong>{titles[panel.type]}</strong>
+          <button className="icon close-panel" aria-label="關閉詳情" onClick={close}>
+            <X size={19} />
+          </button>
+        </div>
+        <div className="inspector-body" key={panel.type + panel.id}>
+          {panel.type === 'search' ? (
+            <QuickSearch term={term} change={change} />
+          ) : (
+            content(panel, data.projects)
+          )}
+          {canGoBack && (
+            <button className="inline-action go-back" onClick={back}>
+              <ArrowLeft size={14} />
+              返回上一層
+            </button>
+          )}
+        </div>
+        {notice && (
+          <div className="toast" role="status">
+            {notice}
+          </div>
+        )}
+      </div>
+    </dialog>
+  )
+}

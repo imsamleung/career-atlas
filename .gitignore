@@ -1,0 +1,37 @@
+# The tool stores only its per-install vault selection here.
+.local/
+.env
+.env.*
+node_modules/
+dashboard/dist/
+.vite/
+coverage/
+playwright-report/
+test-results/
+.eslintcache
+.DS_Store
+*.swp
+*~
+# A vault and reports belong outside this repository.
+**/career-vault.yml
+**/local-only/
+**/00-governance/
+**/01-profile/
+**/02-employment/
+**/03-projects/
+**/04-skills/
+**/05-education/
+**/06-evidence/
+**/07-positioning/
+**/08-cv/
+**/09-website/
+**/10-templates/
+**/INDEX.md
+*.sqlite*
+*.db
+*.db-*
+*.key
+*.pem
+*.pdf
+*.docx
+*.zip

@@ -1,0 +1,341 @@
+import { createRoot } from 'react-dom/client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  AlertCircle,
+  ChevronRight,
+  Command,
+  Database,
+  LockKeyhole,
+  Menu,
+  PanelLeft,
+  RefreshCw,
+  Search,
+  X,
+} from 'lucide-react'
+import { defaults, type Format, type Snapshot } from '../../src/shared/model.ts'
+import {
+  AtlasContext,
+  pages,
+  personBadge,
+  request,
+  type Choice,
+  type IntakeKind,
+  type Page,
+  type Panel,
+  type PanelType,
+} from './context.ts'
+import { Overview, Timeline } from './Overview.tsx'
+import { Projects, Skills, Evidence, Portfolio, Quality } from './Catalog.tsx'
+import { Inspector } from './Inspector.tsx'
+import { Capture, NextStep } from './Capture.tsx'
+import { Builder } from './Builder.tsx'
+import logo from './atlas.svg'
+import './style.css'
+import './builder.css'
+
+function locationPage(): Page {
+  const key = window.location.hash.slice(1)
+  return Object.hasOwn(pages, key) ? (key as Page) : 'overview'
+}
+function Navigation({
+  page,
+  go,
+  data,
+  close,
+}: {
+  page: Page
+  go: (page: Page) => void
+  data: Snapshot
+  close: () => void
+}) {
+  const groups = new Set(Object.values(pages).map((p) => p.group))
+  return (
+    <>
+      <div className="brand">
+        <img src={logo} width="34" height="34" alt="" />
+        Career Atlas
+        <button className="mobile icon" onClick={close} aria-label="關閉選單">
+          <X size={18} />
+        </button>
+      </div>
+      <nav aria-label="主選單">
+        {[...groups].map((group) => (
+          <div className="nav-group" key={group}>
+            <div className="nav-group-name">{group}</div>
+            {(Object.keys(pages) as Page[])
+              .filter((key) => pages[key].group === group)
+              .map((key) => {
+                const { icon: Icon, name } = pages[key]
+                const count =
+                  key === 'projects' ? data.projects.length : key === 'portfolio' ? data.sites.length : 0
+                return (
+                  <button key={key} onClick={() => go(key)} aria-current={key === page ? 'page' : undefined}>
+                    <Icon size={18} />
+                    {name}
+                    {count > 0 && <span>{count}</span>}
+                    {key === 'quality' && data.health.some((c) => !c.ok) && <i className="problem" />}
+                  </button>
+                )
+              })}
+          </div>
+        ))}
+      </nav>
+      <div className="nav-foot">
+        <div className="user-badge">{personBadge(data.name)}</div>
+        <div>
+          <strong>{data.name}</strong>
+          <small>
+            <LockKeyhole size={11} /> 私人工作區
+          </small>
+        </div>
+      </div>
+    </>
+  )
+}
+function App() {
+  const [data, setData] = useState<Snapshot | null>(null)
+  // The most recent selection comes first. Drafts stay in this tab's memory only.
+  const [drafts, setDrafts] = useState<Choice[]>([])
+  const choice = drafts[0]
+  const [page, setPage] = useState<Page>(locationPage)
+  const [input, setInput] = useState<{ kind: IntakeKind; ids: string[] }>({ kind: 'job', ids: [] })
+  const currentVault = useRef('')
+  const [stack, setStack] = useState<Panel[]>([])
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [collapsed, setCollapsed] = useState(false)
+  const menu = useRef<HTMLDialogElement>(null)
+  const timeout = useRef(0)
+  const toast = useCallback((text: string) => {
+    setNotice(text)
+    window.clearTimeout(timeout.current)
+    timeout.current = window.setTimeout(() => setNotice(''), 2800)
+  }, [])
+  const reload = useCallback(async () => {
+    setBusy(true)
+    try {
+      const next = await request<Snapshot>('data')
+      const first = next.positions.find((p) => p.key === next.defaultPosition) ?? next.positions[0]
+      const switched = currentVault.current !== next.vaultTag
+      currentVault.current = next.vaultTag
+      if (switched) setInput({ kind: 'job', ids: [] })
+      setDrafts((previous) => {
+        const retained = switched
+          ? []
+          : previous.filter(
+              (item) =>
+                next.positions.some((p) => p.key === item.key) &&
+                item.ids.every((id) => next.claims.some((c) => c.id === id)),
+            )
+        return retained.length
+          ? retained
+          : [{ key: first?.key ?? '', format: 'resume', ids: first ? defaults(first, 'resume') : [] }]
+      })
+      setStack([])
+      setError('')
+      setData(next)
+      return true
+    } catch (e) {
+      setError(
+        e instanceof TypeError
+          ? '未能連接本機服務，請確認 npm start 仍在運行。'
+          : e instanceof Error
+            ? e.message
+            : '讀取失敗',
+      )
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+  useEffect(() => {
+    void reload()
+  }, [reload])
+  const inspect = useCallback((type: PanelType, id = '') => {
+    setStack((s) => [...s.filter((p) => !(type === p.type && id === p.id)).slice(-9), { type, id }])
+  }, [])
+  function go(target: Page) {
+    menu.current?.close()
+    setStack([])
+    window.location.hash = target
+    setPage(target)
+    window.scrollTo(0, 0)
+  }
+  useEffect(() => {
+    const navigate = () => {
+      setPage(locationPage())
+      setStack([])
+      window.scrollTo(0, 0)
+    }
+    const keys = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        menu.current?.close()
+        inspect('search')
+      }
+    }
+    window.addEventListener('hashchange', navigate)
+    window.addEventListener('keydown', keys)
+    return () => {
+      window.removeEventListener('hashchange', navigate)
+      window.removeEventListener('keydown', keys)
+    }
+  }, [inspect])
+  useEffect(() => {
+    document.title = pages[page].name + ' · Career Atlas'
+  }, [page])
+  if (!data || !choice || error)
+    return (
+      <main className="load-state">
+        <img alt="" width="44" src={logo} />
+        <h1>{error ? '資料庫需要檢查' : '正在讀取本機經歷庫'}</h1>
+        {error ? (
+          <>
+            <p role="alert">
+              <AlertCircle size={17} />
+              {error}
+            </p>
+            <button className="btn primary" disabled={busy} onClick={reload}>
+              重新載入
+            </button>
+          </>
+        ) : (
+          <p>正在核對來源與選句</p>
+        )}
+      </main>
+    )
+  const setChoice = (next: Choice) => {
+    setDrafts((prev) => [next, ...prev.filter((d) => d.key !== next.key || d.format !== next.format)])
+  }
+  const selectVersion = (key: string, format: Format, reset = false) => {
+    const p = data.positions.find((p) => p.key === key)
+    if (!p) return
+    const saved = !reset && drafts.find((d) => d.key === key && d.format === format)
+    setChoice(saved || { key, format, ids: defaults(p, format) })
+  }
+  const builder = (key?: string) => {
+    if (key) selectVersion(key, choice.format)
+    go('builder')
+  }
+  const navigation = <Navigation page={page} data={data} go={go} close={() => menu.current?.close()} />
+  const screens = {
+    overview: <Overview />,
+    timeline: <Timeline />,
+    projects: <Projects />,
+    skills: <Skills />,
+    evidence: <Evidence />,
+    builder: data.positions.length ? <Builder key={data.stamp} /> : <NextStep />,
+    capture: (
+      <Capture kind={input.kind} initial={input.ids} key={input.kind + data.vaultTag} refresh={reload} />
+    ),
+    portfolio: <Portfolio />,
+    quality: <Quality />,
+  }
+  return (
+    <AtlasContext.Provider
+      value={{
+        data,
+        choice,
+        setChoice,
+        selectVersion,
+        builder,
+        capture: (kind, ids = []) => {
+          setInput({ kind, ids })
+          go('capture')
+        },
+        go,
+        inspect,
+        toast,
+        busy,
+        reload: () => {
+          void reload().then((ok) => {
+            if (ok) toast('已從 Markdown 重新載入')
+          })
+        },
+      }}
+    >
+      <div className={'workspace' + (collapsed ? ' collapsed' : '')}>
+        <aside className="sidebar">{navigation}</aside>
+        <dialog
+          className="nav-dialog"
+          ref={menu}
+          aria-label="工作區選單"
+          onClick={(e) => {
+            if (e.target === menu.current) menu.current.close()
+          }}
+        >
+          <div className="nav-mobile">{navigation}</div>
+        </dialog>
+        <div className="work-body">
+          <header className="topbar">
+            <button
+              className="icon desktop"
+              aria-label={collapsed ? '展開側欄' : '收起側欄'}
+              onClick={() => setCollapsed(!collapsed)}
+            >
+              <PanelLeft size={18} />
+            </button>
+            <button className="icon mobile" aria-label="開啟選單" onClick={() => menu.current?.showModal()}>
+              <Menu size={21} />
+            </button>
+            <span className="header-division" />
+            <div className="crumb">
+              <span>工作經歷庫</span>
+              <ChevronRight size={14} />
+              <strong>{pages[page].name}</strong>
+            </div>
+            <div className="header-actions">
+              <button className="global-search" onClick={() => inspect('search')} aria-label="搜尋全部紀錄">
+                <Search size={16} />
+                <span>搜尋項目、技能、原句</span>
+                <kbd>
+                  <Command size={11} /> K
+                </kbd>
+              </button>
+              <button
+                className="icon"
+                aria-label="重新讀取資料"
+                title="從 Markdown 重新讀取"
+                disabled={busy}
+                onClick={() =>
+                  void reload().then((ok) => {
+                    if (ok) toast('已從 Markdown 重新載入')
+                  })
+                }
+              >
+                <RefreshCw size={17} className={busy ? 'spin' : ''} />
+              </button>
+              <span className="header-division" />
+              <button className="local-status" onClick={() => go('quality')}>
+                <Database size={15} />
+                {data.location === 'demo' ? '示範庫 · 不保留' : '經歷庫 · ' + data.vaultTag}
+                <i className={data.health.every((c) => c.ok) ? 'ok' : 'problem'} />
+              </button>
+            </div>
+          </header>
+          {data.location === 'demo' && (
+            <div className="demo-bar">示範模式 · 此處只有虛構資料，結束服務後清除變更。</div>
+          )}
+          <main className={'main ' + page}>{screens[page]}</main>
+        </div>
+      </div>
+      {!!stack.length && (
+        <Inspector
+          panel={stack.at(-1)!}
+          canGoBack={stack.length > 1}
+          back={() => setStack((prev) => prev.slice(0, -1))}
+          close={() => setStack([])}
+          notice={notice}
+        />
+      )}
+      {!stack.length && notice && (
+        <div className="toast" role="status">
+          {notice}
+        </div>
+      )}
+    </AtlasContext.Provider>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
