@@ -131,7 +131,13 @@ test('各畫面及窄螢幕均可查閱，沒有跨站請求', async ({ page, ba
   expect(errors).toEqual([])
 })
 
-test('各方向的預設選材列印只含成稿，檢查 A4 頁數', async ({ page, browserName }) => {
+// Compare two prints in the same Chromium session. A URL in a PDF footer
+// is compressed in the page stream, so a plain-text search misses it.
+function withoutPrintTimes(raw: string) {
+  return raw.replace(/\/(?:CreationDate|ModDate)\s*\(D:[^)]*\)/g, '')
+}
+
+test('各方向的預設選材列印只含成稿，檢查 A4 頁數及自動頁首頁尾', async ({ page, browserName }) => {
   await page.goto('/#builder')
   const select = page.getByLabel('求職方向', { exact: true })
   await expect(select).toBeVisible()
@@ -151,11 +157,16 @@ test('各方向的預設選材列印只含成稿，檢查 A4 頁數', async ({ p
       })
       await page.evaluate(() => document.fonts.ready)
       if (browserName === 'chromium') {
-        const pdf = await page.pdf({ format: 'A4', preferCSSPageSize: true, displayHeaderFooter: true })
-        const raw = pdf.toString('latin1')
+        const print = async (displayHeaderFooter: boolean) => {
+          const pdf = await page.pdf({ format: 'A4', preferCSSPageSize: true, displayHeaderFooter })
+          await expect(page).toHaveTitle('履歷編輯器 · Career Atlas')
+          return withoutPrintTimes(pdf.toString('latin1'))
+        }
+        const raw = await print(true)
+        const plain = await print(false)
+        expect(raw === plain, key + ' ' + name + ' 不應加入瀏覽器頁首頁尾').toBe(true)
         const title = name === '完整 CV' ? 'CV' : 'Resume'
         expect(raw.match(/\/Title\s*\(([^)]*)\)/)?.[1]).toBe(title)
-        await expect(page).toHaveTitle('履歷編輯器 · Career Atlas')
         const count = raw.match(/\/Type\s*\/Page\b/g)?.length ?? 0
         expect(count).toBeGreaterThan(0)
         expect.soft(count, key + ' ' + name).toBeLessThanOrEqual(name === '完整 CV' ? 2 : 1)
