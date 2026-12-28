@@ -51,20 +51,11 @@ a:focus-visible {
 .welcome h1 span {
   color: var(--accent);
 }
-.welcome-note p {
+.welcome-note > p {
   font-size: 16px;
   line-height: 1.95;
   max-width: 408px;
   color: var(--muted);
-}
-.route-art {
-  color: #aba9ed;
-  margin: 46px 0 0;
-  max-width: 386px;
-}
-.route-art svg {
-  display: block;
-  width: 100%;
 }
 .welcome-form {
   padding: clamp(23px, 3vw, 36px);
@@ -341,7 +332,7 @@ a:focus-visible {
     font-size: clamp(29px, 6.4vw, 39px);
     margin: 10px 0 12px;
   }
-  .welcome-note p {
+  .welcome-note > p {
     font-size: 14px;
     line-height: 1.7;
     max-width: 100%;
@@ -349,9 +340,6 @@ a:focus-visible {
   .welcome > header {
     height: 75px;
     max-width: 540px;
-  }
-  .route-art {
-    display: none;
   }
   .settings-card {
     padding: 18px;

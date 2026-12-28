@@ -10,7 +10,15 @@ import {
   Workflow,
 } from 'lucide-react'
 import { months, type Job } from '../../src/shared/model.ts'
-import { compactTitle, companyIndex, roleTitle, useAtlas, type Page } from './context.ts'
+import {
+  compactTitle,
+  companyIndex,
+  exampleSentence,
+  nextResumeStep,
+  roleTitle,
+  useAtlas,
+  type Page,
+} from './context.ts'
 import { Action, Badge, Code, DetailLink, Heading, ClaimRows } from './ui.tsx'
 import { NextStep } from './Capture.tsx'
 import { ProjectTable } from './Catalog.tsx'
@@ -117,7 +125,7 @@ export function Overview() {
         <div className="overview-bottom">
           <section className="panel">
             <div className="panel-head">
-              <h2>先整理基本資料</h2>
+              <h2>稍後可補充的資料</h2>
             </div>
             <div className="inner-links">
               <DetailLink
@@ -144,9 +152,7 @@ export function Overview() {
             </div>
             <div className="starter-example">
               <p>先寫本人採取的行動，再交代對象和結果。只加入可以證實的數字。</p>
-              <blockquote>
-                Coordinated weekend workshops with local artists for first-time visitors.
-              </blockquote>
+              <blockquote lang="en">{exampleSentence}</blockquote>
               <small>寫法示例，沒有加入你的工作區。</small>
             </div>
           </section>
@@ -159,13 +165,12 @@ export function Overview() {
         title="職涯總覽"
         description={newest ? newest.title + ' · ' + newest.company : '工作經歷與履歷取材'}
       >
-        <button
-          className="btn primary"
-          onClick={() => (data.positions.length ? builder() : capture(data.jobs.length ? 'claim' : 'job'))}
-        >
-          <FilePenLine size={16} />
-          {data.positions.length ? '建立履歷' : data.jobs.length ? '新增原句' : '新增任職'}
-        </button>
+        {data.positions.length > 0 && (
+          <button className="btn primary" onClick={() => builder()}>
+            <FilePenLine size={16} />
+            建立履歷
+          </button>
+        )}
       </Heading>
       {!data.positions.length && <NextStep />}
       <div className="stats panel">
@@ -176,7 +181,7 @@ export function Overview() {
             onClick={() => {
               if (page !== 'builder') go(page as Page)
               else if (data.positions.length) builder(undefined, true)
-              else capture(data.claims.length ? 'position' : 'claim')
+              else capture(nextResumeStep(data))
             }}
           >
             <span className={'stat-icon shade-' + i}>

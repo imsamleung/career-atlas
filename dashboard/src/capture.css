@@ -371,6 +371,7 @@
   margin-left: auto;
 }
 .start-panel ol {
+  padding: 0;
   display: flex;
   list-style: none;
   gap: 12px;
@@ -394,6 +395,14 @@
   place-items: center;
   width: 20px;
   height: 20px;
+}
+.start-panel li[aria-current='step'] {
+  color: var(--accent);
+  font-weight: 600;
+}
+.start-panel li[aria-current='step']::before {
+  color: white;
+  background: var(--accent);
 }
 .start-panel li.done::before {
   content: '✓';

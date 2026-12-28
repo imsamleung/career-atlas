@@ -77,6 +77,54 @@ test('從空白庫建立首段任職與首個方向，匯出精簡履歷並重�
   }, null)
 })
 
+test('跳過首句後，說明引導補上原句和方向，查閱期間保留草稿與核對畫面', async ({ page, isMobile }) => {
+  await withOwner(async (url) => {
+    const guide = page.getByRole('dialog', { name: '使用說明' })
+    async function follow(step: string) {
+      await expect(page.locator('.start-panel button')).toHaveText(step)
+      await button(page, '使用說明').click()
+      await guide.getByRole('button', { name: step, exact: true }).click()
+      await expect(guide).toHaveCount(0)
+      await expect(page.getByRole('heading', { name: '新增紀錄', exact: true })).toBeFocused()
+    }
+    await page.goto(url)
+    await follow('新增任職')
+    await field(page, 'employer').fill('North Pier Library')
+    await field(page, 'title').fill('Outreach Coordinator')
+    await field(page, 'start').fill('2023-06')
+    await page.getByText('仍在職', { exact: true }).click()
+    await button(page, '使用說明').click()
+    await expect(guide.locator('.guide-hint')).toContainText('第一句履歷素材')
+    await page.keyboard.press('Escape')
+    await expect(field(page, 'employer')).toHaveValue('North Pier Library')
+    await save(page)
+    await expect(page.locator('.saved-entry')).toContainText('補上一句英文成果')
+
+    await page.goto(url + '/#builder')
+    await follow('新增履歷原句')
+    const text = 'Coordinated weekend reading groups for local families.'
+    await field(page, 'sentence').fill(text)
+    await button(page, '預覽變更').click()
+    await expect(page.locator('.change-review')).toBeVisible()
+    await button(page, '使用說明').click()
+    await expect(guide.locator('.guide-hint')).toContainText('原句歸屬')
+    await button(page, '關閉使用說明').click()
+    await expect(button(page, '儲存紀錄')).toBeDisabled()
+    await page.locator('.change-review input[type=checkbox]').check()
+    await button(page, '儲存紀錄').click()
+    await expect(page.locator('.saved-entry')).toBeVisible()
+
+    await page.goto(url + '/#overview')
+    await follow('新增求職方向')
+    await field(page, 'title').fill('Community Outreach')
+    await page.getByLabel('OC1 用途').selectOption('primary')
+    await save(page)
+    await button(page, '預覽履歷').click()
+    if (isMobile) await button(page, '預覽').click()
+    await expect(page.getByLabel('英文履歷預覽')).toContainText(text)
+  })
+})
+
 test('不讓其他來源、過期畫面、遭更換的經歷庫或不明欄位儲存資料', async ({ request }) => {
   await withOwner(async (url, store) => {
     const headers = { Origin: url, 'X-Career-Client': 'dashboard' }

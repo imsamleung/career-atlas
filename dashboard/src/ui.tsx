@@ -15,7 +15,7 @@ export function Heading({
   return (
     <div className="heading">
       <div>
-        <h1>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         {description && <p>{description}</p>}
       </div>
       {children}

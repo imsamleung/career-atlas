@@ -30,10 +30,12 @@ import { Inspector } from './Inspector.tsx'
 import { Capture, NextStep, positionDraft, type CaptureDraft } from './Capture.tsx'
 import { Welcome, Settings } from './Workspace.tsx'
 import { Builder } from './Builder.tsx'
+import { WorkspaceGuide } from './UsageGuide.tsx'
 import logo from './atlas.svg'
 import './style.css'
 import './builder.css'
 import './workspace.css'
+import './guide.css'
 
 function locationPage(): Page {
   const key = window.location.hash.slice(1)
@@ -352,6 +354,7 @@ function App() {
                   <Command size={11} /> K
                 </kbd>
               </button>
+              <WorkspaceGuide key={page} page={page} kind={input.kind} />
               <button
                 className="icon"
                 aria-label="重新讀取資料"

@@ -34,8 +34,11 @@ npm run benchmark
 | [snapshot.ts](../src/core/snapshot.ts)、[disclosure.ts](../src/core/disclosure.ts) | 私人前端讀取欄位、常見披露風險篩查、案例審批依據及可輸出的展示欄位 |
 | [cli.ts](../src/cli.ts)、[http.ts](../src/http.ts)、[server.ts](../src/server.ts) | 命令列、受限的本機操作和程序生命週期。瀏覽器無權選擇磁碟位置 |
 | [main.tsx](../dashboard/src/main.tsx)、[Workspace.tsx](../dashboard/src/Workspace.tsx) | 首次使用、示範、切頁、讀取、資料管理、匯入預覽、已保存版本和備份 |
+| [UsageGuide.tsx](../dashboard/src/UsageGuide.tsx)、[context.ts](../dashboard/src/context.ts) | 首次使用教學、頁面和紀錄類型提示、常見問題。與總覽共用下一步判斷，與求職方向表單共用原句可用條件 |
 | [Capture.tsx](../dashboard/src/Capture.tsx)、[Editing.tsx](../dashboard/src/Editing.tsx)、[Builder.tsx](../dashboard/src/Builder.tsx) | 新增、修訂、選材及交付 |
 | [main.swift](../scripts/macos/main.swift) | 選單列、工作區選擇、還原入口、內置 CLI 及本機服務啟停 |
+
+新增頁面、紀錄類型、選句規則或變更介面文字時，請同步核對網頁「使用說明」、[首次使用範例](../examples/first.atlas.json)和[桌面指南](../scripts/macos/Guide.txt)。[操作測試](../test/e2e/guide.spec.ts)涵蓋各頁、另開示範、返回焦點、選句及窄螢幕。[首次使用測試](../test/e2e/onboarding.spec.ts)會分別試行一併儲存和稍後補寫原句。
 
 ### 交換規格和私人資料
 

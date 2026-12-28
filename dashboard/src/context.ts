@@ -61,6 +61,26 @@ export function useAtlas() {
   if (!ctx) throw new Error('未載入資料庫')
   return ctx
 }
+export function canUseInPosition(claim: Claim) {
+  return !!claim.roleId && !claim.blocked
+}
+export function nextResumeStep(data: Snapshot) {
+  if (!data.jobs.length) return 'job'
+  if (!data.claims.some(canUseInPosition)) return 'claim'
+  return 'position'
+}
+export const exampleSentence = 'Coordinated weekend reading groups for local families.'
+export const resumeSteps = {
+  job: { title: '任職', tip: '先記下最近一份工作的僱主、職銜和月份。可在同一頁用英文寫下第一項成果。' },
+  claim: {
+    title: '履歷原句',
+    tip: '已有任職。選擇你做過的工作，寫一句能直接放進履歷的英文，說明你為誰做了甚麼。',
+  },
+  position: {
+    title: '求職方向',
+    tip: '已有可用原句。填寫想申請的職位，將至少一句相關成果設為「首選」，就可以預覽履歷。',
+  },
+}
 export function personBadge(name: string) {
   return name
     .split(/\s+/)

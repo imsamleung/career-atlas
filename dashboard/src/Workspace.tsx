@@ -24,6 +24,7 @@ import {
 } from '../../src/shared/transfer.ts'
 import { fileText, request, useAtlas } from './context.ts'
 import { Heading } from './ui.tsx'
+import { WelcomeGuide } from './UsageGuide.tsx'
 import { reviewLabels, type SavedEdition } from '../../src/shared/model.ts'
 import type { Collection, ExchangeInput } from '../../src/core/schema.ts'
 import { Paper } from './Builder.tsx'
@@ -262,6 +263,7 @@ function Transfer({
 
 export function Welcome({ stamp, refresh }: Start) {
   const [mode, setMode] = useState<'create' | 'import'>('create')
+  const nameInput = useRef<HTMLInputElement>(null)
   const [name, setName] = useState('')
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const [busy, wait] = useState(false)
@@ -303,28 +305,10 @@ export function Welcome({ stamp, refresh }: Start) {
             <br />
             <span>寫出下一份履歷。</span>
           </h1>
-          <p>記下一段任職和具體成果，按求職方向挑選原句。每次寫履歷，都能回頭核對當時的工作與證據。</p>
-          <div className="route-art" aria-hidden="true">
-            <svg viewBox="0 0 430 94" fill="none">
-              <path
-                d="M2 57h51c34 0 35-36 70-36h52c43 0 38 49 84 49h49c33 0 44-39 78-39h42"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeDasharray="5 5"
-              />
-              {[
-                [36, 57],
-                [151, 21],
-                [276, 70],
-                [402, 31],
-              ].map(([x, y], i) => (
-                <g key={x}>
-                  <circle cx={x} cy={y} r="16" fill="white" stroke="currentColor" />
-                  <circle cx={x} cy={y} r="6" fill={i === 3 ? '#0f816d' : '#5754d8'} />
-                </g>
-              ))}
-            </svg>
-          </div>
+          <p>
+            填寫姓名和時區，開始整理自己的工作經歷。想先看看成品？按「試用示範」，用虛構資料試編一份英文履歷。
+          </p>
+          <WelcomeGuide importing={mode === 'import'} start={() => nameInput.current?.focus()} />
         </section>
         <section className="panel welcome-form" aria-label="開始使用">
           <div className="mode-choice">
@@ -344,6 +328,7 @@ export function Welcome({ stamp, refresh }: Start) {
                   required
                   maxLength={140}
                   autoComplete="off"
+                  ref={nameInput}
                   placeholder="輸入履歷使用的姓名"
                   value={name}
                   onChange={(e) => setName(e.target.value)}

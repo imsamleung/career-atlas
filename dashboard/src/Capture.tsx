@@ -17,14 +17,24 @@ import {
 import type { Entry } from '../../src/core/intake.ts'
 import { deliveryLabels, engagements, months, type Snapshot } from '../../src/shared/model.ts'
 import { allowsParagraphs, textIssue } from '../../src/shared/entry.ts'
-import { includes, request, useAtlas, type IntakeKind, type Page } from './context.ts'
+import {
+  canUseInPosition,
+  exampleSentence,
+  includes,
+  nextResumeStep,
+  request,
+  resumeSteps,
+  useAtlas,
+  type IntakeKind,
+  type Page,
+} from './context.ts'
 import { RecordRef, Heading, TextSearch } from './ui.tsx'
 import './capture.css'
 
 type Kind = IntakeKind
 const options: Record<Kind, { title: string; description: string; icon: LucideIcon; page: Page }> = {
   job: {
-    title: '任職',
+    title: resumeSteps.job.title,
     description: '記錄實際職銜與月份。升職、調職或再次入職時，沿用同一個僱主。',
     icon: BriefcaseBusiness,
     page: 'timeline',
@@ -36,7 +46,7 @@ const options: Record<Kind, { title: string; description: string; icon: LucideIc
     page: 'projects',
   },
   claim: {
-    title: '履歷原句',
+    title: resumeSteps.claim.title,
     description: '將一項具體貢獻連到實際職位。跨項目工作可直接歸入任職。',
     icon: Quote,
     page: 'builder',
@@ -60,7 +70,7 @@ const options: Record<Kind, { title: string; description: string; icon: LucideIc
     page: 'evidence',
   },
   position: {
-    title: '求職方向',
+    title: resumeSteps.position.title,
     description: '按希望呈現的順序選句。首選用於兩個版本，增補只加入完整 CV。',
     icon: Target,
     page: 'builder',
@@ -201,7 +211,7 @@ function formEntry(kind: Kind, v: Values, skills: string[], selected: Record<str
 }
 export function NextStep() {
   const { data, capture } = useAtlas()
-  const kind: Kind = !data.jobs.length ? 'job' : !data.claims.some((c) => !c.blocked) ? 'claim' : 'position'
+  const kind = nextResumeStep(data)
   return (
     <section className="panel start-panel">
       <span className="mini-icon shade-0">
@@ -209,11 +219,15 @@ export function NextStep() {
       </span>
       <div>
         <h2>準備第一份履歷</h2>
-        <p>先記錄任職和一句可核實的成果，再選擇針對職缺的素材。學歷、技能和個人網站可按需要補充。</p>
+        <p>{resumeSteps[kind].tip}</p>
         <ol>
-          {['任職', '可用原句', '求職方向'].map((item, index) => (
-            <li key={item} className={index < ['job', 'claim', 'position'].indexOf(kind) ? 'done' : ''}>
-              {item}
+          {(['job', 'claim', 'position'] as const).map((step, index, steps) => (
+            <li
+              key={step}
+              aria-current={kind === step ? 'step' : undefined}
+              className={index < steps.indexOf(kind) ? 'done' : ''}
+            >
+              {options[step].title}
             </li>
           ))}
         </ol>
@@ -270,7 +284,7 @@ export function Capture({
   const keyHelp =
     kind === 'website' ? '使用小寫英數及連字號。' : '留空會自動產生。自訂時使用小寫英數及連字號。'
   const readyClaims = data.claims.filter(
-    (c) => !c.blocked && c.roleId && (kind !== 'website' || c.sourceId === values.project),
+    (c) => canUseInPosition(c) && (kind !== 'website' || c.sourceId === values.project),
   )
   const first = kind === 'job' || kind === 'project'
   const matching = (...parts: string[]) => includes(query, ...parts)
@@ -486,7 +500,14 @@ export function Capture({
           <section className="panel entry-sheet saved-entry" role="status">
             <CheckCircle2 size={32} />
             <h2>已儲存{meta.title}</h2>
-            <p>已儲存至目前的工作區。</p>
+            <p>
+              已儲存至目前的工作區。
+              {!data.positions.length && receipt.claimId && '按「建立求職方向」選擇這次想申請的職位。'}
+              {!data.positions.length &&
+                kind === 'job' &&
+                !receipt.claimId &&
+                '下一步，在「新增紀錄」選「履歷原句」，為這段任職補上一句英文成果。'}
+            </p>
             <RecordRef id={receipt.id} />
             <div className="action-row">
               <button className="btn primary" onClick={visit} disabled={busy}>
@@ -684,17 +705,12 @@ export function Capture({
                 )}
                 {(first || kind === 'claim') && (
                   <>
-                    {field(
-                      'sentence',
-                      first ? '第一句履歷素材' : '履歷原句',
-                      '例如 Coordinated a weekend reading programme for local families.',
-                      {
-                        wide: true,
-                        type: 'area',
-                        optional: first,
-                        hint: '描述行動、範圍和結果。請省略私人名稱、聯絡資料及未核實的數字。',
-                      },
-                    )}
+                    {field('sentence', first ? '第一句履歷素材' : '履歷原句', '例如 ' + exampleSentence, {
+                      wide: true,
+                      type: 'area',
+                      optional: first,
+                      hint: '描述行動、範圍和結果。請省略私人名稱、聯絡資料及未核實的數字。',
+                    })}
                     {((kind === 'job' && values.sentence?.trim()) || (kind === 'claim' && !values.project)) &&
                       codeField}
                     {!!data.skills.length && (
