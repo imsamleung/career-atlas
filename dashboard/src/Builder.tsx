@@ -1,115 +1,38 @@
+import { canonical } from '../../src/shared/canonical.ts'
 import { EditRecord } from './Editing.tsx'
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
-  ArrowDown,
-  ArrowUp,
-  Check,
+  CheckCircle2,
   ChevronDown,
   Copy,
   Download,
   FileText,
-  Info,
   Printer,
   RotateCcw,
+  Save,
   Settings2,
   X,
 } from 'lucide-react'
 import { compose, markdown } from '../../src/shared/compose.ts'
-import { type Claim, type Format, type Packet } from '../../src/shared/model.ts'
-import {
-  claimById,
-  compactTitle,
-  conflict,
-  fileText,
-  includes,
-  request,
-  RequestError,
-  useAtlas,
-} from './context.ts'
-import { preset } from './choices.ts'
-import { Badge, Code, Empty, Heading, Notes, Select, TextSearch } from './ui.tsx'
-
-export function Paper({ packet: p }: { packet: Packet }) {
-  return (
-    <article className="paper" lang="en" aria-label="英文履歷預覽">
-      <h1>{p.name}</h1>
-      {p.summary && (
-        <section>
-          <h2>Professional Summary</h2>
-          <p>{p.summary}</p>
-        </section>
-      )}
-      {p.skills.length > 0 && (
-        <section>
-          <h2>Skills</h2>
-          <p>{p.skills.join(' · ')}</p>
-        </section>
-      )}
-      <section>
-        <h2>Professional Experience</h2>
-        {p.experience.map((job, index) => (
-          <div key={index} className="paper-job">
-            <div className="paper-heading">
-              <h3>{job.title}</h3>
-              <time>{job.period}</time>
-            </div>
-            <p className="paper-company">{job.employer}</p>
-            {job.projects.map((project, i) => (
-              <div key={i} className="paper-project">
-                {(project.title || i > 0) && <h4>{project.title ?? 'Other responsibilities'}</h4>}
-                <ul>
-                  {project.bullets.map((bullet, i) => (
-                    <li key={i}>{bullet}</li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </div>
-        ))}
-      </section>
-      {!!p.education.length && (
-        <section>
-          <h2>Education</h2>
-          {p.education.map((school, index) => (
-            <div className="paper-school" key={index}>
-              <div className="paper-heading">
-                <h3>{school.school}</h3>
-                <time>{school.period}</time>
-              </div>
-              <p>{school.qualification}</p>
-              {!!school.results.length && <p>{school.results.join(' · ')}</p>}
-              {!!school.awards.length && (
-                <ul>
-                  {school.awards.map((a) => (
-                    <li key={a}>{a}</li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
-      {!!p.languages.length && (
-        <section>
-          <h2>Languages</h2>
-          <p>{p.languages.join(' · ')}</p>
-        </section>
-      )}
-    </article>
-  )
-}
+import { cvPositions, type SavedEdition } from '../../src/shared/model.ts'
+import { compactTitle, fileText, request, RequestError, useAtlas, useUnsavedChanges } from './context.ts'
+import { changed, preset, scopeOf } from './choices.ts'
+import { Empty, Heading, Modal, Notes, Select } from './ui.tsx'
+import { Paper } from './Paper.tsx'
+import { Chooser, NotIncluded } from './Chooser.tsx'
+import { VersionList } from './Versions.tsx'
 
 type Output = 'markdown' | 'json' | 'version'
 
 // Set the title before handing off to Chrome (filename) and for native
 // browser print events (PDF metadata). Either path may end in cancellation.
-function useApplicationPrint(format: Format) {
+function useApplicationPrint() {
   const previous = useRef<string | null>(null)
   const begin = useCallback(() => {
     previous.current ??= document.title
-    document.title = format === 'cv' ? 'CV' : 'Resume'
-  }, [format])
+    document.title = 'CV'
+  }, [])
   const restore = useCallback(() => {
     if (previous.current === null) return
     document.title = previous.current
@@ -134,73 +57,9 @@ function useApplicationPrint(format: Format) {
   }
 }
 
-function ChoiceRow({ claim, reason }: { claim: Claim; reason: string }) {
-  const { choice, setChoice, inspect, data } = useAtlas()
-  const chosen = choice.ids.includes(claim.id)
-  const others = conflict(claim, choice)
-  const job = data.jobs.find((j) => j.id === claim.roleId)
-  const toggle = () => {
-    if (claim.blocked && !chosen) return
-    if (chosen) setChoice({ ...choice, ids: choice.ids.filter((id) => id !== claim.id) })
-    else setChoice({ ...choice, ids: [...choice.ids.filter((id) => !others.includes(id)), claim.id] })
-  }
-  const index = choice.ids.indexOf(claim.id)
-  const move = (delta: number) => {
-    const ids = [...choice.ids]
-    ids.splice(index, 1)
-    ids.splice(index + delta, 0, claim.id)
-    setChoice({ ...choice, ids })
-  }
-  return (
-    <div className={'choice-row' + (chosen ? ' chosen' : '')}>
-      <div className="choice-meta">
-        <button className="choice-id" onClick={() => inspect('claim', claim.id)} title="追溯原句">
-          <Code>{claim.id}</Code>
-          <Info size={13} />
-        </button>
-        <span>{reason}</span>
-        {chosen && (
-          <div className="move">
-            <button
-              className="icon compact"
-              onClick={() => move(-1)}
-              disabled={index === 0}
-              aria-label={'提高優先次序 ' + claim.id}
-            >
-              <ArrowUp size={13} />
-            </button>
-            <button
-              className="icon compact"
-              onClick={() => move(1)}
-              disabled={index === choice.ids.length - 1}
-              aria-label={'降低優先次序 ' + claim.id}
-            >
-              <ArrowDown size={13} />
-            </button>
-          </div>
-        )}
-      </div>
-      <button
-        className="choice-toggle"
-        aria-pressed={chosen}
-        aria-label={(chosen ? '移除 ' : '加入 ') + claim.id + ' · ' + claim.text}
-        disabled={!!claim.blocked && !chosen}
-        onClick={toggle}
-      >
-        <span className="checkbox">{chosen && <Check size={13} strokeWidth={3} />}</span>
-        <span lang="en">{claim.text}</span>
-      </button>
-      <small>{job?.title ?? '職位待確認'}</small>
-      {(claim.blocked || others.length > 0) && (
-        <small className="warning">{claim.blocked ?? '選取後會替換 ' + others.join('、')}</small>
-      )}
-    </div>
-  )
-}
-
 function preview(data: ReturnType<typeof useAtlas>['data'], choice: ReturnType<typeof useAtlas>['choice']) {
   try {
-    return { draft: compose(data, choice.format, choice.key, choice.ids) }
+    return { draft: compose(data, 'cv', choice.key, choice.ids, choice) }
   } catch (error) {
     return { error: error instanceof Error ? error.message : '請檢查選材' }
   }
@@ -223,7 +82,7 @@ async function copyChecked(text: Promise<string>) {
   }
 }
 
-export function Builder({ all }: { all: boolean }) {
+export function Builder({ showPaper, onPaper }: { showPaper: boolean; onPaper: (value: boolean) => void }) {
   const {
     data,
     choice,
@@ -234,54 +93,66 @@ export function Builder({ all }: { all: boolean }) {
     stale,
     pauseOutput,
     reload,
-    refresh,
     busy,
+    editing,
+    saved,
+    go,
   } = useAtlas()
-  const [query, search] = useState('')
-  const [filter, setFilter] = useState(all ? 'all' : 'chosen')
   const [menu, showMenu] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  const menuRoot = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    // Touch selection in WebKit does not always focus a button. A blur event
+    // alone can leave the menu open or remove an item just before its click.
+    const outside = (e: Event) => {
+      if (e.target instanceof Node && !menuRoot.current?.contains(e.target)) showMenu(false)
+    }
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        showMenu(false)
+        menuButton.current?.focus({ preventScroll: true })
+      }
+    }
+    document.addEventListener('focusin', outside)
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [menu])
+  const [naming, nameVersion] = useState(false)
+  const [reset, askReset] = useState(false)
+  const [label, setLabel] = useState('')
   const [exporting, wait] = useState(false)
+  useUnsavedChanges(naming && !!label.trim())
   const [problem, warn] = useState('')
-  const [mobile, showMobile] = useState<'edit' | 'paper'>('edit')
-  const p = data.positions.find((p) => p.key === choice.key)!
+  const mobile = showPaper ? 'paper' : 'edit'
+  const positions = cvPositions(data)
+  const p = positions.find((p) => p.key === choice.key)!
   const { draft, error } = preview(data, choice)
-  const printApplication = useApplicationPrint(choice.format)
+  const printApplication = useApplicationPrint()
   const active = useRef<AbortController | null>(null)
   useLayoutEffect(() => {
     // Navigation, a reload, or any edit cancels a pending handoff, including
     // switching away and back to the same target before the response arrives.
     return () => active.current?.abort()
-  }, [choice, data, busy])
-  const locked = !draft || exporting || busy || !!stale || !!choice.review
-  const switchTo = (key: string, format: Format, reset = false) => {
-    selectVersion(key, format, reset)
-    search('')
-    setFilter('chosen')
+  }, [choice, data, busy, editing])
+  const staleAlert = useRef<HTMLDivElement>(null)
+  const outputAlert = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (stale) staleAlert.current?.focus()
+    else if (problem) outputAlert.current?.focus()
+  }, [stale, problem])
+  const locked = !draft || exporting || busy || !!stale || !!choice.review || editing
+  function switchTo(key: string, reset = false) {
+    selectVersion(key, reset)
     warn('')
+    setLabel('')
+    askReset(false)
   }
-  const suggested = [...p.primary, ...p.extra, ...p.alternatives]
-  const reason = (id: string) =>
-    p.primary.includes(id)
-      ? '首選'
-      : p.extra.includes(id)
-        ? '長版增補'
-        : p.alternatives.includes(id)
-          ? '備選'
-          : '自訂'
-  const pool =
-    filter === 'chosen' ? choice.ids : filter === 'suggested' ? suggested : data.claims.map((c) => c.id)
-  const options = pool
-    .map((id) => claimById(data, id))
-    .filter((c) =>
-      includes(
-        query,
-        c.id,
-        c.text,
-        c.title,
-        ...c.skills,
-        data.projects.find((p) => p.id === c.sourceId)?.title,
-      ),
-    )
   async function save(output: Output | 'print' | 'copy') {
     if (!draft || locked || active.current) return
     const controller = new AbortController()
@@ -296,7 +167,9 @@ export function Builder({ all }: { all: boolean }) {
         'export',
         {
           key: choice.key,
-          format: choice.format,
+          format: 'cv',
+          scope: scopeOf(choice),
+          label: output === 'version' ? label.trim() || undefined : undefined,
           ids: choice.ids,
           stamp: data.stamp,
           output: kind,
@@ -319,12 +192,31 @@ export function Builder({ all }: { all: boolean }) {
         if (signal.aborted) return
         if (output === 'print') printApplication()
         else if (output === 'version') {
-          if (await refresh())
-            toast(
-              data.location === 'demo'
-                ? '版本已暫存，示範服務結束後清除。'
-                : '已保存私人版本。可在「資料管理」查閱或下載。',
-            )
+          const version: SavedEdition = JSON.parse(file.text).edition
+          if (
+            version.source !== data.stamp ||
+            version.key !== choice.key ||
+            JSON.stringify(version.ids) !== JSON.stringify(choice.ids) ||
+            canonical(version.packet) !== canonical(draft.packet)
+          ) {
+            pauseOutput('版本與預覽不符，請重新載入後核對。')
+            return
+          }
+          saved({
+            id: version.id,
+            key: version.key,
+            created: version.created,
+            format: version.format,
+            title: version.title,
+            count: version.count,
+            engine: version.engine,
+          })
+          setLabel('')
+          toast(
+            data.location === 'demo'
+              ? '版本已暫存，示範服務結束後清除。'
+              : '已保存私人版本。可在「版本紀錄」重看。',
+          )
         } else {
           fileText(file.filename, file.text)
           toast('已送出履歷草稿下載要求')
@@ -340,22 +232,15 @@ export function Builder({ all }: { all: boolean }) {
       else if (output === 'copy') warn('未能複製，請檢查本機連線及剪貼簿權限，或下載 Markdown。')
       else warn(e instanceof Error ? e.message : '未能匯出，請重試。')
     } finally {
+      nameVersion(false)
       active.current = null
       wait(false)
     }
   }
   return (
     <>
-      <Heading
-        title="履歷編輯器"
-        description={
-          <>
-            按任期整理英文原句，定稿時另加聯絡資料。
-            <span id="print-tip">若列印預覽出現網址，請關閉「頁首及頁尾」。</span>
-          </>
-        }
-      >
-        <div className="action-row">
+      <Heading title="我的 CV">
+        <div className="action-row cv-actions">
           <button
             className="btn print-btn"
             aria-describedby="print-tip"
@@ -365,22 +250,18 @@ export function Builder({ all }: { all: boolean }) {
             <Printer size={15} />
             列印 / PDF
           </button>
-          <div
-            className="menu-wrap"
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') showMenu(false)
-            }}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget)) showMenu(false)
-            }}
-          >
+          <div className="menu-wrap" ref={menuRoot}>
             <button
-              className="btn primary"
-              aria-expanded={menu}
+              className="btn"
+              ref={menuButton}
+              aria-expanded={menu && !locked}
               disabled={locked}
-              onClick={() => showMenu(!menu)}
+              onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true })
+                showMenu(!menu)
+              }}
             >
-              <Download size={16} />
+              <Download size={15} />
               匯出
               <ChevronDown size={14} />
             </button>
@@ -388,16 +269,123 @@ export function Builder({ all }: { all: boolean }) {
               <div className="download-menu">
                 <button onClick={() => void save('markdown')}>英文履歷 · Markdown</button>
                 <button onClick={() => void save('json')}>排版資料 · JSON</button>
-                <button onClick={() => void save('version')}>
-                  {data.location === 'demo' ? '暫存示範版本' : '保存私人版本'}
-                </button>
               </div>
             )}
           </div>
+          <button
+            className="btn primary save-version"
+            disabled={locked}
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true })
+              nameVersion(true)
+            }}
+          >
+            <Save size={15} />
+            {data.location === 'demo' ? '暫存示範版本' : '保存版本'}
+          </button>
         </div>
       </Heading>
+      {naming && draft && (
+        <Modal
+          title="保存版本"
+          dismiss={() => {
+            if (!exporting) nameVersion(false)
+          }}
+        >
+          <form
+            className="workspace-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void save('version')
+            }}
+          >
+            <h2>{data.location === 'demo' ? '暫存示範版本' : '保存私人版本'}</h2>
+            <p>
+              {p.title} · {draft.packet.experience.length} 段任職 · {choice.ids.length} 句 ·{' '}
+              {draft.packet.education.length} 項學歷
+            </p>
+            {choice.saved && <small>已保存相同選材，確認會另存一份版本。</small>}
+            {!!draft.warnings.length && <p className="warning">{draft.warnings.join('、')}</p>}
+            <label>
+              版本名稱（選填）
+              <input
+                maxLength={100}
+                autoComplete="off"
+                disabled={exporting}
+                placeholder={p.title}
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+              />
+            </label>
+            <NotIncluded position={p} />
+            <small>
+              {data.location === 'demo'
+                ? '示範內容只會保留至服務結束。'
+                : '保存目前預覽和選句至「版本紀錄」，不會下載檔案。'}
+            </small>
+            <div className="action-row">
+              <button type="button" className="btn" disabled={exporting} onClick={() => nameVersion(false)}>
+                取消
+              </button>
+              <button className="btn primary" disabled={locked}>
+                {exporting ? '保存中…' : '確認保存'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {reset && (
+        <Modal title="還原預設" dismiss={() => askReset(false)}>
+          <h2>還原預設選句？</h2>
+          <p>本分頁目前的選句、任職及學歷選項會重設。已保存的版本不會改動。</p>
+          <div className="action-row">
+            <button className="btn" onClick={() => askReset(false)}>
+              取消
+            </button>
+            <button className="btn primary" onClick={() => switchTo(choice.key, true)}>
+              確認還原
+            </button>
+          </div>
+        </Modal>
+      )}
+      <div className="build-options">
+        {data.positions.length > 0 ? (
+          <>
+            <Select
+              label="求職方向"
+              value={p.key}
+              onChange={(key) => switchTo(key)}
+              options={data.positions.map((pos) => [pos.key, compactTitle(pos, data.positions)])}
+            />
+            <EditRecord
+              key={p.key}
+              initial={{ kind: 'position', id: p.key, title: p.title, summary: p.summary }}
+              label="編輯方向與簡介"
+            />
+          </>
+        ) : null}
+        <button
+          className="text-action save-selection"
+          disabled={!draft || !!choice.review || !!stale || exporting}
+          onClick={() => capture('position', choice.ids)}
+        >
+          {data.positions.length ? '另存為求職方向' : '為選句命名或加入簡介'}
+        </button>
+        {changed(choice) && (
+          <button className="btn quiet reset" onClick={() => askReset(true)}>
+            <RotateCcw size={14} />
+            還原預設
+          </button>
+        )}
+      </div>
+      {choice.saved && (
+        <div className="saved-notice">
+          <CheckCircle2 size={16} /> {data.location === 'demo' ? '已暫存示範版本' : '已保存私人版本'}
+          <VersionList savedId={choice.saved.id} />
+        </div>
+      )}
       {stale && (
-        <div className="alert review-choice" role="alert">
+        <div ref={staleAlert} tabIndex={-1} className="alert review-choice" role="alert">
           <span>{stale} 已暫停複製、列印及下載。</span>
           <button className="btn" disabled={busy} onClick={reload}>
             重新載入並核對
@@ -410,12 +398,15 @@ export function Builder({ all }: { all: boolean }) {
             {choice.review.previousTarget
               ? `原方向 ${choice.review.previousTarget} 已移除，請核對現有方向。`
               : '方向預設或可用素材已更新，請核對選句後再匯出。'}
-            {!!choice.review.missing.length && ` 已移除失效原句 · ${choice.review.missing.join('、')}`}
+            {!!choice.review.missing.length && ` 已移除失效項目 · ${choice.review.missing.join('、')}`}
           </span>
-          <button className="btn" onClick={() => setChoice({ ...preset(p, choice.format), ids: choice.ids })}>
+          <button
+            className="btn"
+            onClick={() => setChoice({ ...preset(p), ids: choice.ids, ...scopeOf(choice) })}
+          >
             保留目前選句
           </button>
-          <button className="btn" onClick={() => switchTo(choice.key, choice.format, true)}>
+          <button className="btn" onClick={() => switchTo(choice.key, true)}>
             使用新預設
           </button>
         </div>
@@ -436,7 +427,7 @@ export function Builder({ all }: { all: boolean }) {
         </details>
       )}
       {problem && (
-        <div role="alert" className="alert">
+        <div ref={outputAlert} tabIndex={-1} role="alert" className="alert">
           <AlertCircle size={16} />
           <span>{problem}</span>
           <button className="icon" onClick={() => warn('')} aria-label="關閉提示">
@@ -444,94 +435,31 @@ export function Builder({ all }: { all: boolean }) {
           </button>
         </div>
       )}
-      <div className="panel build-options">
-        <Select
-          label="求職方向"
-          value={p.key}
-          onChange={(key) => switchTo(key, choice.format)}
-          options={data.positions.map((p) => [p.key, compactTitle(p, data.positions)])}
-        />
-        <div className="segments">
-          {(['resume', 'cv'] as Format[]).map((format) => (
-            <button
-              key={format}
-              aria-pressed={choice.format === format}
-              onClick={() => {
-                if (format !== choice.format) switchTo(choice.key, format)
-              }}
-            >
-              {format === 'cv' ? '完整 CV' : '精簡 résumé'}
-            </button>
-          ))}
-        </div>
-        <button className="btn quiet reset" onClick={() => switchTo(choice.key, choice.format, true)}>
-          <RotateCcw size={14} />
-          還原預設
-        </button>
-      </div>
-      <div className="position-edit">
-        <EditRecord
-          key={p.key}
-          initial={{ kind: 'position', id: p.key, title: p.title, summary: p.summary }}
-          label="編輯方向與簡介"
-        />
-      </div>
       <div className="segments mobile-build">
-        <button aria-pressed={mobile === 'edit'} onClick={() => showMobile('edit')}>
+        <button
+          aria-pressed={mobile === 'edit'}
+          onClick={() => {
+            onPaper(false)
+            window.scrollTo(0, 0)
+          }}
+        >
           <Settings2 size={15} />
           選句
         </button>
-        <button aria-pressed={mobile === 'paper'} onClick={() => showMobile('paper')}>
+        <button
+          aria-pressed={mobile === 'paper'}
+          onClick={() => {
+            onPaper(true)
+            window.scrollTo(0, 0)
+          }}
+        >
           <FileText size={15} />
           預覽
         </button>
       </div>
       <div className={'build-grid view-' + mobile}>
-        <section className="panel chooser">
-          <div className="panel-head">
-            <h2>選材原句</h2>
-            <Badge tone="blue">已選 {choice.ids.length} 句</Badge>
-          </div>
-          <div className="chooser-tools">
-            <div className="segments">
-              {[
-                ['chosen', '已選'],
-                ['suggested', '方向建議'],
-                ['all', '全部原句'],
-              ].map(([key, label]) => (
-                <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
-                  {label}
-                </button>
-              ))}
-            </div>
-            <button
-              className="btn save-selection"
-              disabled={!choice.ids.length || !!choice.review || !!stale}
-              onClick={() => capture('position', choice.ids)}
-            >
-              將目前選句另存為求職方向
-            </button>
-            <TextSearch value={query} onChange={search} label="搜尋此清單" />
-            <details>
-              <summary>選材建議與排序</summary>
-              <p>
-                箭嘴調整原句的優先次序。成稿依任期排列，再按項目分組。可切換方向及版本比較，關閉或重新整理分頁前請匯出選材。
-              </p>
-              <Notes text={data.notes[p.key]} />
-            </details>
-          </div>
-          <div className="pick-list">
-            {options.map((c) => (
-              <ChoiceRow key={c.id} claim={c} reason={reason(c.id)} />
-            ))}
-            {!options.length && (
-              <Empty>
-                {filter === 'chosen' && !query ? '請從方向建議或全部原句加入素材' : '找不到相符原句'}
-              </Empty>
-            )}
-          </div>
-        </section>
-        <section className={'preview' + (stale || choice.review ? ' suspended' : '')}>
+        <Chooser key={choice.key} position={p} />
+        <section className={'preview' + (stale || choice.review || editing ? ' suspended' : '')}>
           <div className="preview-bar">
             <strong>英文預覽</strong>
             {draft && (
@@ -558,6 +486,24 @@ export function Builder({ all }: { all: boolean }) {
             <div className="panel">
               <Empty>請先處理上方的選材提示。</Empty>
             </div>
+          )}
+          <p id="print-tip">定稿時另加聯絡資料。列印時請核對頁數並關閉「頁首及頁尾」。</p>
+          <div className="preview-context">
+            <button className="text-action" onClick={() => go('timeline')}>
+              修改工作經歷
+            </button>
+            <button className="text-action" onClick={() => go('education')}>
+              修改學歷
+            </button>
+            <button className="text-action" onClick={() => go('settings')}>
+              修改個人檔
+            </button>
+          </div>
+          {!!data.notes[p.key] && (
+            <details className="source-notes">
+              <summary>方向筆記</summary>
+              <Notes text={data.notes[p.key]} />
+            </details>
           )}
         </section>
       </div>

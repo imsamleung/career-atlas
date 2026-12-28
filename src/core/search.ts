@@ -134,7 +134,7 @@ export function preview(db: Library, key: string) {
   if (p.summary) lines.push('', '## 簡介依據 · ' + p.summary_ids.join('、'), '', p.summary)
   const groups = [
     ['首選', p.primary],
-    ['完整 CV 增補', p.extra],
+    ['補充建議（舊版 cv 會納入）', p.extra],
     ['按職缺替換', p.alternatives],
   ] as const
   for (const [label, ids] of groups) {

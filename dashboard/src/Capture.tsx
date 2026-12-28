@@ -1,21 +1,8 @@
-import { useState, type FormEvent } from 'react'
-import {
-  ArrowRight,
-  BookOpenCheck,
-  BriefcaseBusiness,
-  CheckCircle2,
-  Files,
-  Globe,
-  GraduationCap,
-  Layers3,
-  LockKeyhole,
-  Quote,
-  Save,
-  Target,
-  type LucideIcon,
-} from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowRight, CheckCircle2, ChevronDown, LockKeyhole, Save, Target } from 'lucide-react'
+import { preset, scopeOf, toggleClaim } from './choices.ts'
 import type { Entry } from '../../src/core/intake.ts'
-import { deliveryLabels, engagements, months, type Snapshot } from '../../src/shared/model.ts'
+import { deliveryLabels, engagements, months, type CvScope, type Snapshot } from '../../src/shared/model.ts'
 import { allowsParagraphs, textIssue } from '../../src/shared/entry.ts'
 import {
   canUseInPosition,
@@ -26,73 +13,58 @@ import {
   resumeSteps,
   useAtlas,
   type IntakeKind,
-  type Page,
 } from './context.ts'
 import { RecordRef, Heading, TextSearch } from './ui.tsx'
 import './capture.css'
 
 type Kind = IntakeKind
-const options: Record<Kind, { title: string; description: string; icon: LucideIcon; page: Page }> = {
+const options: Record<Kind, { title: string; description: string }> = {
   job: {
     title: resumeSteps.job.title,
     description: '記錄實際職銜與月份。升職、調職或再次入職時，沿用同一個僱主。',
-    icon: BriefcaseBusiness,
-    page: 'timeline',
   },
   project: {
     title: '工作項目',
     description: '私人名稱留在工作區。履歷只採用可披露的項目標題。',
-    icon: Layers3,
-    page: 'projects',
   },
   claim: {
     title: resumeSteps.claim.title,
     description: '將一項具體貢獻連到實際職位。跨項目工作可直接歸入任職。',
-    icon: Quote,
-    page: 'builder',
   },
   skill: {
     title: '技能',
     description: '先查找同義名稱。新增技能後，在記錄工作時選取直接使用的技能。',
-    icon: Files,
-    page: 'skills',
   },
   education: {
     title: '學歷',
     description: '記錄學校及資歷。未確認的月份可以留空。',
-    icon: GraduationCap,
-    page: 'overview',
   },
   evidence: {
     title: '成果佐證',
     description: '說明可查證的事實、依據和限制。新佐證會保留為待核實。',
-    icon: BookOpenCheck,
-    page: 'evidence',
   },
   position: {
     title: resumeSteps.position.title,
-    description: '按希望呈現的順序選句。首選用於兩個版本，增補只加入完整 CV。',
-    icon: Target,
-    page: 'builder',
+    description: '為常用選句命名。任職及學歷選項只在本分頁沿用，如要保留整份成稿請保存版本。',
   },
   website: {
     title: '網站草稿',
     description: '只填可公開的匿名文字。儲存後仍須獨立審批。',
-    icon: Globe,
-    page: 'portfolio',
   },
 }
-type Tier = 'primary' | 'extra' | 'alternative'
-type Result = { id: string; claimId?: string }
+type Tier = 'primary' | 'alternative'
+type Result = { id: string; claimId?: string; scope?: CvScope }
 type Preview = { id: string; summary: string[]; update: boolean; digest: string }
 type Values = Record<string, string>
 export interface CaptureDraft {
   values: Values
   skills: string[]
   selected: Record<string, Tier>
+  scope?: CvScope
 }
-export function positionDraft(ids: string[]): CaptureDraft {
+export function positionDraft(ids: string[], scope?: CvScope): CaptureDraft {
   return {
+    scope,
     values: {},
     skills: [],
     selected: Object.fromEntries(ids.map((id) => [id, 'primary' as const])),
@@ -193,7 +165,7 @@ function formEntry(kind: Kind, v: Values, skills: string[], selected: Record<str
         key,
         title,
         primary: chosen('primary'),
-        extra: chosen('extra'),
+        extra: [],
         alternatives: chosen('alternative'),
         summary: v.summary?.trim() || undefined,
       }
@@ -210,7 +182,7 @@ function formEntry(kind: Kind, v: Values, skills: string[], selected: Record<str
   }
 }
 export function NextStep() {
-  const { data, capture } = useAtlas()
+  const { data, capture, builder } = useAtlas()
   const kind = nextResumeStep(data)
   return (
     <section className="panel start-panel">
@@ -227,13 +199,16 @@ export function NextStep() {
               aria-current={kind === step ? 'step' : undefined}
               className={index < steps.indexOf(kind) ? 'done' : ''}
             >
-              {options[step].title}
+              {step === 'position' ? '預覽 CV' : options[step].title}
             </li>
           ))}
         </ol>
       </div>
-      <button className="btn primary" onClick={() => capture(kind)}>
-        新增{options[kind].title}
+      <button
+        className="btn primary"
+        onClick={() => (kind === 'position' ? builder(undefined, true) : capture(kind))}
+      >
+        {kind === 'position' ? '預覽履歷' : '新增' + options[kind].title}
         <ArrowRight size={15} />
       </button>
     </section>
@@ -253,7 +228,7 @@ export function Capture({
   drafts: Partial<Record<Kind, CaptureDraft>>
   update: (value?: CaptureDraft) => void
 }) {
-  const { data, capture, go, builder } = useAtlas()
+  const { data, capture, inspect, builder, choice, setChoice } = useAtlas()
   const form: CaptureDraft = drafts[kind] ?? {
     values: { role: data.jobs[0]?.id ?? '', project: '', existing: '' },
     skills: [],
@@ -270,6 +245,12 @@ export function Capture({
   const [receipt, setReceipt] = useState<Result | null>(null)
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
+  const stepTitle = useRef<HTMLHeadingElement>(null)
+  const issue = useRef<HTMLParagraphElement>(null)
+  useLayoutEffect(() => {
+    if (error) issue.current?.focus()
+    else stepTitle.current?.focus({ preventScroll: true })
+  }, [preview, receipt, error])
   const meta = options[kind]
   const companies = data.employers
   const ongoing = data.jobs.filter((job) => job.employerId === values.existing && job.ongoing)
@@ -348,7 +329,7 @@ export function Capture({
       <div className={'entry-field' + (opts.wide ? ' wide' : '')}>
         <label htmlFor={common.id}>
           {label}
-          {opts.optional && <span>選填</span>}
+          {opts.optional && <span className="opt-label">選填</span>}
         </label>
         {opts.type === 'area' ? (
           <textarea {...common} rows={3} />
@@ -449,7 +430,7 @@ export function Capture({
           confirmed: true,
           digest: preview.digest,
         })
-        setReceipt(saved)
+        setReceipt({ ...saved, scope: form.scope })
         setPreview(null)
         confirm(false)
         update()
@@ -472,52 +453,91 @@ export function Capture({
     else next[id] = value as Tier
     update({ ...form, selected: next })
   }
+  const receivedClaim = receipt?.claimId ? data.claims.find((c) => c.id === receipt.claimId) : undefined
   function visit() {
-    if (kind === 'position') builder(receipt?.id)
-    else if (receipt?.claimId && !data.positions.length) capture('position', [receipt.claimId])
-    else go(meta.page)
+    if (!receipt) return
+    if (kind === 'position') {
+      const p = data.positions.find((p) => p.key === receipt.id)
+      if (!p || !receipt.scope) return builder(receipt.id, true)
+      const covered = new Set(data.claims.filter((c) => p.primary.includes(c.id)).map((c) => c.roleId))
+      setChoice({
+        ...preset(p),
+        omitSchools: receipt.scope.omitSchools,
+        includeJobs: receipt.scope.includeJobs.filter((id) => !covered.has(id)),
+      })
+      return builder(undefined, true)
+    }
+    if (receivedClaim && !receivedClaim.blocked) {
+      if (!choice.ids.includes(receivedClaim.id)) setChoice(toggleClaim(choice, receivedClaim))
+      return builder(undefined, true)
+    }
+    if (kind === 'job' && !receipt.claimId && !data.claims.length) return capture('claim')
+    inspect(kind === 'education' ? 'notes' : kind, receipt.id)
   }
 
   return (
     <>
-      <Heading title="新增紀錄" description="只記下親身參與的工作。完成預覽並確認後，資料才會寫入本機。" />
+      <Heading title="新增紀錄">
+        <div className="select entry-kinds">
+          <select
+            aria-label="紀錄類型"
+            value={kind}
+            disabled={busy}
+            onChange={(e) => capture(e.target.value as Kind)}
+          >
+            {Object.entries(options).map(([k, o]) => (
+              <option key={k} value={k}>
+                {o.title}
+                {drafts[k as Kind] ? ' · 草稿' : ''}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={15} />
+        </div>
+      </Heading>
       <div className="capture-grid">
-        <section className="panel entry-kinds" aria-label="紀錄類型">
-          {Object.entries(options).map(([k, { title, icon: Icon }]) => (
-            <button
-              key={k}
-              aria-pressed={kind === k}
-              disabled={busy}
-              data-dirty={!!drafts[k as Kind]}
-              onClick={() => capture(k as Kind)}
-            >
-              <Icon size={17} />
-              {title}
-            </button>
-          ))}
-        </section>
         {receipt ? (
           <section className="panel entry-sheet saved-entry" role="status">
             <CheckCircle2 size={32} />
-            <h2>已儲存{meta.title}</h2>
+            <h2 tabIndex={-1} ref={stepTitle}>
+              已儲存{meta.title}
+            </h2>
             <p>
               已儲存至目前的工作區。
-              {!data.positions.length && receipt.claimId && '按「建立求職方向」選擇這次想申請的職位。'}
+              {receivedClaim &&
+                !receivedClaim.blocked &&
+                (data.positions.length
+                  ? '可把新原句加入「' +
+                    data.positions.find((p) => p.key === choice.key)?.title +
+                    '」的本次選句。方向預設不會改動。'
+                  : '已可預覽 CV。想重用選句時再建立求職方向。')}
               {!data.positions.length &&
                 kind === 'job' &&
                 !receipt.claimId &&
                 '下一步，在「新增紀錄」選「履歷原句」，為這段任職補上一句英文成果。'}
             </p>
-            <RecordRef id={receipt.id} />
+            <details>
+              <summary>查看紀錄代號</summary>
+              <RecordRef id={receipt.id} />
+            </details>
             <div className="action-row">
               <button className="btn primary" onClick={visit} disabled={busy}>
                 {kind === 'position'
                   ? '預覽履歷'
-                  : receipt.claimId && !data.positions.length
-                    ? '建立求職方向'
-                    : '查看紀錄'}
+                  : receivedClaim && !receivedClaim.blocked
+                    ? data.positions.length
+                      ? '加入目前 CV 並預覽'
+                      : '預覽履歷'
+                    : kind === 'job' && !receipt.claimId && !data.claims.length
+                      ? '新增履歷原句'
+                      : '查看紀錄'}
                 <ArrowRight size={15} />
               </button>
+              {receivedClaim && !receivedClaim.blocked && !!data.positions.length && (
+                <button className="btn" disabled={busy} onClick={() => inspect('claim', receivedClaim.id)}>
+                  查看原句
+                </button>
+              )}
               <button className="btn" disabled={busy} onClick={reset}>
                 繼續新增
               </button>
@@ -537,49 +557,38 @@ export function Capture({
             </button>
           </section>
         ) : (
-          <form className="panel entry-sheet" onSubmit={submit}>
+          <form
+            className="panel entry-sheet"
+            onSubmit={submit}
+            onInvalidCapture={(e) => {
+              const details = (e.target as HTMLElement).closest('details')
+              if (details) details.open = true
+            }}
+          >
             <div className="entry-head">
               <div>
-                <h2>{preview ? '核對變更' : meta.title}</h2>
-                <p>{preview ? '請確認紀錄、任職歸屬和即將加入的內容。' : meta.description}</p>
+                {preview && (
+                  <h2 tabIndex={-1} ref={stepTitle}>
+                    核對變更
+                  </h2>
+                )}
+                <p>
+                  {preview
+                    ? '請確認紀錄、任職歸屬和即將加入的內容。'
+                    : kind === 'job' && !data.jobs.length
+                      ? '一段任職和一句英文即可預覽 CV。'
+                      : meta.description}
+                </p>
               </div>
               <span className="entry-step">{preview ? '2 / 2' : '1 / 2'}</span>
             </div>
-            {!preview && (
-              <div className="draft-status">
-                <span>
-                  {discarding
-                    ? '清除後無法還原。'
-                    : (dirty ? '未儲存' : '分頁暫存') + ' · 重新整理或關閉後清除。'}
-                </span>
-                {discarding ? (
-                  <>
-                    <button type="button" className="btn" onClick={() => askDiscard(false)}>
-                      保留
-                    </button>
-                    <button type="button" className="btn" disabled={busy} onClick={reset}>
-                      確認清除
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn quiet"
-                    disabled={busy || !dirty}
-                    onClick={() => askDiscard(true)}
-                  >
-                    清除草稿
-                  </button>
-                )}
-              </div>
-            )}
             {initial.length > 0 && drafts[kind] && !preview && (
               <div className="draft-status">
                 <span>已保留此方向的未儲存選句。</span>
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => update({ ...form, selected: positionDraft(initial).selected })}
+                  onClick={() => update({ ...form, ...positionDraft(initial, scopeOf(choice)) })}
                 >
                   改用帶入的 {initial.length} 句
                 </button>
@@ -614,26 +623,12 @@ export function Capture({
                         companies.map(({ id, title }) => [id, title + ' · ' + id]),
                         '新增僱主',
                       )}
-                    {!values.existing && (
-                      <>
-                        {field('employer', '僱主名稱', '履歷上使用的真實名稱')}
-                        {idField('僱主代號', '例如 north-studio', 'company')}
-                      </>
-                    )}
-                    {field('title', '實際職銜', '例如 Community Coordinator')}
-                    {select(
-                      'engagement',
-                      '合作形式',
-                      Object.entries(engagements).map(([k, v]) => [k, v[1]]),
-                      '一般任職',
-                    )}
-                    {values.engagement === 'self-employed' && (
-                      <small className="wide">
-                        自僱業務可沿用本人姓名。公開案例仍須隱去姓名、商號及客戶名稱。
-                      </small>
-                    )}
-                    {field('start', '開始月份', '', { type: 'month' })}
-                    {!values.current && field('end', '結束月份', '', { type: 'month' })}
+                    {!values.existing && <>{field('employer', '僱主名稱', '履歷上使用的真實名稱')}</>}
+                    {field('title', '實際職銜', '例如 Outreach Coordinator')}
+                    <div className="entry-months wide">
+                      {field('start', '開始月份', '', { type: 'month' })}
+                      {!values.current && field('end', '結束月份', '', { type: 'month' })}
+                    </div>
                     <label className="entry-check wide">
                       <input
                         type="checkbox"
@@ -660,7 +655,6 @@ export function Capture({
                   <>
                     {roleField}
                     {select('delivery', '交付狀態', Object.entries(deliveryLabels), '未記錄')}
-                    {codeField}
                     {used && (
                       <p className="warning wide" role="alert">
                         這組代號已被使用，請另選一組。
@@ -711,8 +705,6 @@ export function Capture({
                       optional: first,
                       hint: '描述行動、範圍和結果。請省略私人名稱、聯絡資料及未核實的數字。',
                     })}
-                    {((kind === 'job' && values.sentence?.trim()) || (kind === 'claim' && !values.project)) &&
-                      codeField}
                     {!!data.skills.length && (
                       <div className="entry-field wide">
                         <strong>直接使用的技能 · 已選 {skills.length}</strong>
@@ -752,7 +744,6 @@ export function Capture({
                 {kind === 'skill' && (
                   <>
                     {field('title', '技能名稱', '例如 Event planning')}
-                    {idField('技能代號', '例如 event-planning')}
                     <div className="entry-field wide">
                       <label htmlFor="skillGroup">分類</label>
                       <input
@@ -774,7 +765,6 @@ export function Capture({
                 {kind === 'education' && (
                   <>
                     {field('title', '院校名稱', '')}
-                    {idField('學歷代號', '例如 city-college-diploma')}
                     {field('qualification', '學位或資格', '例如 Diploma in Design', { wide: true })}
                     {field('start', '入學月份', '', { type: 'month', optional: true })}
                     {field('end', '完成月份', '', { type: 'month', optional: true })}
@@ -787,7 +777,6 @@ export function Capture({
                 {kind === 'evidence' && (
                   <>
                     {field('title', '佐證名稱', '例如 活動出席紀錄')}
-                    {idField('佐證代號', '例如 attendance')}
                     <div className="wide">
                       {select(
                         'claim',
@@ -806,12 +795,11 @@ export function Capture({
                 {kind === 'position' && (
                   <>
                     {field('title', '方向名稱', '例如 Programme Manager')}
-                    {idField('方向代號', '例如 programme-manager')}
-                    {field('summary', '英文簡介', '簡介只可採用首選原句能支持的事實。', {
+                    {field('summary', '英文簡介', '簡介只可採用預選原句能支持的事實。', {
                       wide: true,
                       type: 'area',
                       optional: true,
-                      hint: '如之後移除任何一條首選原句，將一併省略這段簡介。',
+                      hint: '如之後移除任何一條預選原句，將一併省略這段簡介。',
                     })}
                   </>
                 )}
@@ -838,7 +826,9 @@ export function Capture({
                 {(kind === 'position' || (kind === 'website' && values.project)) && (
                   <div className="entry-field wide">
                     <strong>選取原句 · 已選 {selectedIds.length}</strong>
-                    {kind === 'position' && <small>選擇次序會成為預設次序。備選句可在履歷編輯器換入。</small>}
+                    {kind === 'position' && (
+                      <small>至少預選一句。備選原句只作建議，之後可在「我的 CV」加入。</small>
+                    )}
                     {selectedIds.length > 0 && (
                       <div className="entry-order">
                         {selectedIds.map((id) => (
@@ -876,8 +866,7 @@ export function Capture({
                                 onChange={(e) => choose(c.id, e.target.value)}
                               >
                                 <option value="">未選用</option>
-                                <option value="primary">首選</option>
-                                <option value="extra">CV 增補</option>
+                                <option value="primary">預選</option>
                                 <option value="alternative">備選</option>
                               </select>
                             )}
@@ -886,10 +875,42 @@ export function Capture({
                     </div>
                   </div>
                 )}
+                {kind !== 'website' && !(kind === 'claim' && values.project) && (
+                  <details className="advanced-fields wide">
+                    <summary>{kind === 'job' ? '合作形式及自訂代號' : '自訂代號'}（選填）</summary>
+                    <div className="entry-fields">
+                      {kind === 'job' && (
+                        <>
+                          {select(
+                            'engagement',
+                            '合作形式',
+                            Object.entries(engagements).map(([k, v]) => [k, v[1]]),
+                            '一般任職',
+                          )}
+                          {values.engagement === 'self-employed' && (
+                            <small className="wide">
+                              自僱業務可沿用本人姓名。公開案例仍須隱去姓名、商號及客戶名稱。
+                            </small>
+                          )}
+
+                          {!values.existing && idField('僱主代號', '例如 north-studio', 'company')}
+                        </>
+                      )}
+                      {(kind === 'project' ||
+                        (kind === 'job' && values.sentence?.trim()) ||
+                        kind === 'claim') &&
+                        codeField}
+                      {kind === 'position' && idField('方向代號', '例如 programme-manager')}
+                      {kind === 'skill' && idField('技能代號', '例如 event-planning')}
+                      {kind === 'education' && idField('學歷代號', '例如 city-college-diploma')}
+                      {kind === 'evidence' && idField('佐證代號', '例如 attendance')}
+                    </div>
+                  </details>
+                )}
               </fieldset>
             )}
             {error && (
-              <p className="entry-error" role="alert">
+              <p className="entry-error" role="alert" tabIndex={-1} ref={issue}>
                 {error}
               </p>
             )}
@@ -932,6 +953,30 @@ export function Capture({
                 </button>
               </div>
             </footer>
+            {!preview && dirty && (
+              <div className="draft-status">
+                <span>{discarding ? '清除後無法還原。' : '未儲存 · 重新整理或關閉後清除。'}</span>
+                {discarding ? (
+                  <>
+                    <button type="button" className="btn" onClick={() => askDiscard(false)}>
+                      保留
+                    </button>
+                    <button type="button" className="btn" disabled={busy} onClick={reset}>
+                      確認清除
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn quiet"
+                    disabled={busy}
+                    onClick={() => askDiscard(true)}
+                  >
+                    清除草稿
+                  </button>
+                )}
+              </div>
+            )}
           </form>
         )}
       </div>

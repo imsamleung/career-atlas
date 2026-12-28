@@ -19,13 +19,25 @@ const sample: Snapshot = {
     { id: 'typescript', name: 'TypeScript', group: 'Languages' },
     { id: 'sql', name: 'SQL', group: 'Databases' },
   ],
-  education: [
+  schools: [
     {
-      school: 'Ridge Institute',
-      qualification: 'BSc in Computing',
-      period: '2015 – 2019',
-      results: [],
-      awards: [],
+      id: 'ridge',
+      title: 'Ridge Institute',
+      start: '2015-01',
+      end: '2019-01',
+      classification: null,
+      cgpa: null,
+      status: 'user-confirmed',
+      gaps: [],
+      blockers: [],
+      warnings: [],
+      row: {
+        school: 'Ridge Institute',
+        qualification: 'BSc in Computing',
+        period: '2015 – 2019',
+        results: [],
+        awards: [],
+      },
     },
   ],
   jobs: [
@@ -95,7 +107,8 @@ const sample: Snapshot = {
 test('以虛構履歷檢查英文排版及視覺差異', async ({ page, isMobile }) => {
   await page.route('**/api/data', (route) => route.fulfill({ json: sample }))
   await page.goto('/#builder')
-  await page.getByRole('button', { name: '完整 CV' }).click()
+  await page.getByRole('button', { name: '全部原句' }).click()
+  await page.getByRole('button', { name: /^加入 EX2/ }).click()
   if (isMobile) await page.getByRole('button', { name: '預覽', exact: true }).click()
   const paper = page.getByRole('article', { name: '英文履歷預覽' })
   await expect(paper.getByRole('heading', { level: 1 })).toHaveText(sample.name)
@@ -119,6 +132,10 @@ test('各畫面及窄螢幕均可查閱，沒有跨站請求', async ({ page, ba
       'overview',
       'timeline',
       'projects',
+      'claims',
+      'education',
+      'versions',
+      'settings',
       'skills',
       'evidence',
       'builder',
@@ -147,35 +164,32 @@ test('各方向的預設選材列印只含成稿，檢查 A4 頁數及自動頁�
   await expect(select).toBeVisible()
   const keys = await select.evaluate((el: HTMLSelectElement) => Array.from(el.options, (x) => x.value))
   expect(keys.length).toBeGreaterThan(0)
-  for (const name of ['精簡 résumé', '完整 CV']) {
-    await page.getByRole('button', { name, exact: true }).click()
-    for (const key of keys) {
-      await select.selectOption(key)
-      await page.emulateMedia({ media: 'print' })
-      await expect(page.locator('.paper')).toBeVisible()
-      await expect(page.locator('.paper')).toHaveCSS('font-variant-ligatures', 'none')
-      await expect(page.locator('.chooser')).toBeHidden()
-      await expect(page.locator('.topbar')).toBeHidden()
-      await expect(page.locator('body')).not.toContainText(/私人工作區|選材原句|定稿前核對|編輯器|追溯原句/, {
-        useInnerText: true,
-      })
-      await page.evaluate(() => document.fonts.ready)
-      if (browserName === 'chromium') {
-        const print = async (displayHeaderFooter: boolean) => {
-          const pdf = await page.pdf({ format: 'A4', preferCSSPageSize: true, displayHeaderFooter })
-          await expect(page).toHaveTitle('履歷編輯器 · Career Atlas')
-          return withoutPrintTimes(pdf.toString('latin1'))
-        }
-        const raw = await print(true)
-        const plain = await print(false)
-        expect(raw === plain, key + ' ' + name + ' 不應加入瀏覽器頁首頁尾').toBe(true)
-        const title = name === '完整 CV' ? 'CV' : 'Resume'
-        expect(raw.match(/\/Title\s*\(([^)]*)\)/)?.[1]).toBe(title)
-        const count = raw.match(/\/Type\s*\/Page\b/g)?.length ?? 0
-        expect(count).toBeGreaterThan(0)
-        expect.soft(count, key + ' ' + name).toBeLessThanOrEqual(name === '完整 CV' ? 2 : 1)
+  for (const key of keys) {
+    await select.selectOption(key)
+    await page.emulateMedia({ media: 'print' })
+    await expect(page.locator('.paper')).toBeVisible()
+    await expect(page.locator('.paper')).toHaveCSS('font-variant-ligatures', 'none')
+    await expect(page.locator('.chooser')).toBeHidden()
+    await expect(page.locator('.topbar')).toBeHidden()
+    await expect(page.locator('body')).not.toContainText(/私人工作區|選材原句|定稿前核對|編輯器|追溯原句/, {
+      useInnerText: true,
+    })
+    await page.evaluate(() => document.fonts.ready)
+    if (browserName === 'chromium') {
+      const print = async (displayHeaderFooter: boolean) => {
+        const pdf = await page.pdf({ format: 'A4', preferCSSPageSize: true, displayHeaderFooter })
+        await expect(page).toHaveTitle('我的 CV · Career Atlas')
+        return withoutPrintTimes(pdf.toString('latin1'))
       }
-      await page.emulateMedia({ media: 'screen' })
+      const raw = await print(true)
+      const plain = await print(false)
+      expect(raw === plain, key + ' 不應加入瀏覽器頁首頁尾').toBe(true)
+      const title = 'CV'
+      expect(raw.match(/\/Title\s*\(([^)]*)\)/)?.[1]).toBe(title)
+      const count = raw.match(/\/Type\s*\/Page\b/g)?.length ?? 0
+      expect(count).toBeGreaterThan(0)
+      expect.soft(count, key).toBe(1)
     }
+    await page.emulateMedia({ media: 'screen' })
   }
 })

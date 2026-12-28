@@ -136,7 +136,7 @@ export function parseEntry(input: unknown): Accepted {
       summary: '英文簡介',
       body: '匿名案例正文',
       description: '單句摘要',
-      primary: '首選原句',
+      primary: '預選原句',
       claims: '對應原句',
       anonymous: '履歷項目標題',
       group: '技能分類',
@@ -402,7 +402,7 @@ function build(db: Library, d: Dataset, e: Accepted): Change {
       }
     }
     case 'position': {
-      ensure(e.primary.length, '請至少選一句首選原句。')
+      ensure(e.primary.length, '請至少預選一句原句。')
       const selected = [...e.primary, ...e.extra, ...e.alternatives]
       ensure(
         selected.every((id) => db.claims.has(id) && !db.blocked(id)),
@@ -428,8 +428,8 @@ function build(db: Library, d: Dataset, e: Accepted): Change {
         summary: [
           e.title,
           ...(e.summary ? [e.summary] : []),
-          '首選 · ' + e.primary.join('、'),
-          ...(e.extra.length ? ['CV 增補 · ' + e.extra.join('、')] : []),
+          '預選 · ' + e.primary.join('、'),
+          ...(e.extra.length ? ['補充建議 · ' + e.extra.join('、')] : []),
           ...(e.alternatives.length ? ['備選 · ' + e.alternatives.join('、')] : []),
         ],
       }

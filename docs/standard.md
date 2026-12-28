@@ -56,7 +56,7 @@ The following batch assumes the [first batch](../examples/first.atlas.json) was 
 }
 ```
 
-The new target uses `OC2` for its résumé and `OC2` followed by `OC1` for the CV. Neither the employer nor the first target needs to be sent again. Only declare `user-confirmed` if the owner has already checked the corresponding content. Omission defaults to `needs-confirmation`.
+In the 2.1 web editor the new target preselects `OC2` and offers `OC1` as a suggestion. Existing CLI scripts keep their 2.0 defaults. `resume` selects `OC2` and its role. `cv` selects `OC2` followed by `OC1` and includes all roles. Neither the employer nor the first target needs to be sent again. Only declare `user-confirmed` if the owner has already checked the corresponding content. Omission defaults to `needs-confirmation`.
 
 ## CLI contract
 
@@ -107,7 +107,7 @@ unset ATLAS_HOME
 | `import FILE --confirm DIGEST` | Committed `added` and `identical` counts | A changed destination, changed content, invalid digest or conflict prevents the whole write |
 | `export` | Full normalized Atlas JSON, including private text and sources | An uninitialized or invalid workspace cannot be exported |
 
-Check exit status **and** the result. Never feed an error stream into a JSON consumer. A well-formed private dataset can still have pending work, disputed claims or blocked output. Inspect `checks` and `warnings`. Each check has `ok: true` for a pass, `false` for a problem, or `null` when it could not run (for example, no target yet). A successful validation makes no claim about the truth of a source, the owner's consent, or the readiness of a job application.
+Check exit status **and** the result. Never feed an error stream into a JSON consumer. A well-formed private dataset can still have pending work, disputed claims or blocked output. Inspect `checks` and `warnings`. Each check has `ok: true` for a pass, `false` for a problem, or `null` when it could not run (for example, no target and no usable claim yet). A successful validation makes no claim about the truth of a source, the owner's consent, or the readiness of a job application.
 
 Each group has `group`, `added`, `identical`, `conflicts` and `differences`. The first three lists of entries use record IDs, with the display name for a new or identical profile. Each difference exposes an `id` and the names of differing top-level fields. It omits the old and new values. A changed `OC1.text` therefore yields a difference of `{"id":"OC1","fields":["text"]}`. The additions listed alongside a conflict are tentative. **Zero records are written if any conflict exists.**
 
@@ -119,7 +119,7 @@ A digest binds the normalized incoming document and the reviewed workspace state
 - Both the uploaded file and the final compact normalized dataset including its final newline must fit within 8 MiB. A collection has at most 20,000 records. Splitting a file can reduce upload size but cannot increase the total workspace limit. Saved editions are stored separately.
 - Use lowercase ASCII letters and digits in ordinary IDs, separated by single hyphens, up to 120 characters. No directory or file naming convention is involved. IDs for employers, roles, projects, education, academics, reviews, evidence, positions and guides share a reference namespace. Keep source IDs separate from review IDs. The implicit source `owner` is reserved.
 - A decision ID is `H`, `M` or `L` followed by 1–9 digits. A project code is 2–12 uppercase ASCII letters. A claim ID uses 2–12 uppercase letters followed by 1–9 digits starting with a non-zero digit. Each prefix belongs to one work record. Project claims must use its code. Employer claims must avoid project codes.
-- Dates use `YYYY-MM` or `YYYY-MM-DD` as specified in the schema. Confirmation, review and verification dates are full dates. Use a time zone recognized by the Atlas runtime, preferably an IANA zone. A current job has `ongoing: true` and no end date. Partial dates can prevent a résumé from being generated.
+- Dates use `YYYY-MM` or `YYYY-MM-DD` as specified in the schema. Confirmation, review and verification dates are full dates. Use a time zone recognized by the Atlas runtime, preferably an IANA zone. A current job has `ongoing: true` and no end date. An incomplete role can block a CV that includes it. Leave unknown study dates unset. A start date alone does not imply current study or graduation.
 - Display text is trimmed and single-line. Most titles are limited to 140 characters, ordinary lines to 800, notes to 32,000 and a case body to 12,000. Use plain text. Keep contact details, client names, restricted terms, links and raw percentages out of display copy. The checks are conservative and cannot guarantee anonymity.
 - A collection omitted from a batch contributes no rows. Object key order is immaterial. Array order within a record is significant. Atlas applies schema defaults before comparing records. An explicit `null` and an omitted optional field can differ when there is no default. Do not regenerate values, IDs or confirmation dates on every export.
 - Atlas compares by collection and stable ID. A new ID appends a record. An identical normalized record is skipped without advancing the revision. A different record with the same ID blocks the batch. New IDs cannot be used to bypass checks for duplicate skills, roles, sentences or invalid relationships. When a source changed an existing record, let the owner review the correction inside Atlas and reconcile the external mapping.
@@ -137,11 +137,13 @@ A digest binds the normalized incoming document and the reviewed workspace state
 | `education`, `academics` | Qualifications and academic work linked to them. Listed awards require matching project, event, year and recipient type |
 | `reviews` | Dated review records with explicit subject IDs |
 | `evidence` | A subject and any supported claims. Corroborated and verified records require a separate source or a confirmed review covering that subject. Verification also requires `verified_on`. Disputes require open questions |
-| `positions` | Targets with ordered `primary`, `extra` and `alternatives`. Each ID can occur once per target. A summary needs supporting `summary_ids` from `primary`. A default selection cannot combine mutually exclusive claims |
+| `positions` | Optional targets with ordered `primary`, `extra` and `alternatives`. The web editor preselects `primary` only. Both other lists remain selectable suggestions. Each ID can occur once per target. A summary needs supporting `summary_ids` from `primary`. A default selection cannot combine mutually exclusive claims |
 | `guides` | Private preparation notes with claim and skill references |
 | `cases` | Anonymous draft copy tied to one project and its claims. Each new case requires explicit approval in the destination |
 
 For a measured claim, put one literal `{{measurement}}` in the sentence, supply exactly one matching `evidence.measurement` with `claim_id`, decimal string `value` and `basis`. Use `verified_sentence` only after checking the entire substituted sentence. Unresolved measurements remain blocked. An evidence reference is a declaration by the source. Atlas does not independently verify the underlying document. Inspect any imported positive verification labels.
+
+The web editor can preview a first CV before a target exists. This temporary selection, per-tab role and education choices, and private edition labels are outside Atlas JSON v1. Do not create a placeholder target or add editor fields to an exchange document.
 
 `export` contains current private records, including sensitive notes. It excludes workspace identity, saved editions, revision stamps and publication approvals. A formatted résumé, a `career-atlas-edition` file, a site bundle, a report and a SQLite backup each have a different purpose. None can be submitted as an Atlas JSON document. Restore trusted native backups using the desktop recovery menu or the separate `restore` command.
 

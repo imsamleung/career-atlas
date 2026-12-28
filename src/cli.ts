@@ -35,7 +35,7 @@ npm run -s career -- <指令>
   find <代號或關鍵字>                            查詢素材
   timeline                                      任職與項目
   preview <方向>                                對照首選、增補及備選
-  cv | resume <方向> [原句代號…] [--json|--save] 完整 CV 或精簡履歷，可保存私人版本
+  cv | resume <方向> [原句代號…] [--json|--save] 沿用 2.0 選材規則，可保存私人版本
   site [案例代號|--bundle]                      私人清單或已批准的匿名案例
 
 validate 或 import 的檔案可填 - 從標準輸入讀取 Atlas JSON v1。

@@ -295,16 +295,6 @@ a:focus-visible {
 .edit-language label {
   min-width: 0;
 }
-.position-edit:not(:has(form)) {
-  margin-block: -10px;
-}
-.position-edit > .btn {
-  box-shadow: none;
-  background: none;
-  color: var(--accent);
-  border: 0;
-  padding-inline: 0;
-}
 .case-review p {
   white-space: pre-wrap;
 }
@@ -384,8 +374,7 @@ a:focus-visible {
 }
 @media print {
   .welcome,
-  .main.settings,
-  .position-edit {
+  .main.settings {
     display: none !important;
   }
 }
@@ -446,8 +435,20 @@ a:focus-visible {
   color: var(--accent);
   cursor: pointer;
 }
-.version-scroll > .btn {
-  margin-top: 18px;
+/* A tall title, stacked buttons, and 400% zoom can leave no room
+   for the paper. In a short viewport scroll the whole dialog instead. */
+@media (max-height: 560px) {
+  .version-reader[open] {
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .version-scroll {
+    overflow: visible;
+  }
+  .version-head > button {
+    align-self: flex-start;
+  }
 }
 @media (max-width: 500px) {
   .version-reader {

@@ -1,5 +1,53 @@
+.main.builder {
+  gap: 16px;
+}
 .builder .heading {
   flex-wrap: wrap;
+}
+.build-options > .btn:not(.reset) {
+  color: var(--accent);
+  box-shadow: none;
+  background: transparent;
+  border: 0;
+  font-size: 13px;
+  padding-inline: 4px;
+}
+.build-options .save-selection {
+  font-size: 13px;
+  min-height: 36px;
+  padding-inline: 4px;
+}
+.saved-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  background: #e5f6ef;
+  border: 1px solid #d0ece4;
+  border-radius: 10px;
+  color: #0b6151;
+  font-size: 13px;
+}
+.saved-notice button {
+  color: inherit;
+  margin-left: auto;
+}
+.preview-context {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 8px 0;
+}
+.preview-context .text-action {
+  min-height: 32px;
+}
+#print-tip {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 13px 0 0;
+}
+.source-notes {
+  padding: 12px 0;
 }
 .build-options,
 .preview-bar,
@@ -11,8 +59,8 @@
   gap: 12px;
 }
 .build-options {
-  padding: 13px 16px;
   flex-wrap: wrap;
+  gap: 15px;
 }
 .build-options .select {
   flex: 1;
@@ -82,15 +130,17 @@
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - 108px);
-  min-height: 410px;
-}
-.chooser .panel-head {
-  padding: 18px 17px 12px;
+  min-height: min(320px, 60dvh);
+  min-width: 0;
 }
 .chooser-tools {
   display: grid;
-  gap: 11px;
-  padding: 0 15px 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 13px;
+}
+.chooser-tools .segments button {
+  min-height: 34px;
 }
 .chooser-tools .text-search {
   width: 100%;
@@ -98,12 +148,6 @@
 .chooser-tools .segments button {
   padding-inline: 6px;
   font-size: 12px;
-}
-.chooser-tools details {
-  font-size: 12px;
-  color: var(--muted);
-  max-height: 190px;
-  overflow: auto;
 }
 details summary {
   cursor: pointer;
@@ -113,12 +157,6 @@ details summary {
 details summary:hover {
   color: var(--accent);
 }
-.chooser-tools details[open] summary {
-  margin-bottom: 6px;
-}
-.chooser-tools details p {
-  font-size: 12px;
-}
 .pick-list {
   border-top: 1px solid var(--line);
   overflow: auto;
@@ -126,7 +164,7 @@ details summary:hover {
   border-radius: 0 0 14px 14px;
 }
 .choice-row {
-  padding: 12px 17px 14px;
+  padding: 9px 17px 11px;
   border-bottom: 1px solid var(--line);
 }
 .choice-row.chosen {
@@ -142,6 +180,7 @@ details summary:hover {
 }
 .choice-id {
   gap: 5px;
+  min-height: 30px;
 }
 .choice-id:hover {
   color: var(--accent);
@@ -154,6 +193,144 @@ details summary:hover {
   margin-left: auto;
   gap: 3px;
 }
+.choice-meta > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.group-link,
+.group-title,
+.more-claims {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 11px 17px;
+}
+.group-link {
+  font-size: 13.5px;
+  font-weight: 630;
+  overflow-wrap: anywhere;
+  background: #f4f6fa;
+  color: var(--ink);
+}
+.group-link small {
+  display: block;
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.group-link:hover {
+  color: var(--accent);
+}
+.group-title {
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+  padding-block: 7px;
+  color: var(--muted);
+}
+.group-title h3 {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.move button.icon.compact {
+  height: 30px;
+  width: 30px;
+}
+.more-claims,
+.only-title {
+  color: var(--accent);
+  font-weight: 580;
+  font-size: 13px;
+  margin: 0;
+  min-height: 48px;
+  justify-content: center;
+}
+.only-title {
+  margin-inline: auto;
+}
+.more-claims {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.omissions {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.pick-list .omissions {
+  border-top: 1px solid var(--line);
+  padding: 0 16px;
+}
+.omissions summary {
+  padding: 12px 0;
+  font-weight: 520;
+}
+.omissions p {
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+.omissions li {
+  padding: 4px 0;
+  color: var(--ink2);
+}
+.omissions li small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.omissions ul {
+  padding: 0 0 10px;
+  list-style: none;
+}
+.dialog-body .omissions {
+  background: var(--soft);
+  border-radius: 9px;
+  padding-inline: 13px;
+}
+.more-claims:hover {
+  background: var(--tint);
+}
+.scope {
+  padding: 16px;
+  display: grid;
+  gap: 11px;
+  overflow-wrap: anywhere;
+}
+.scope h2 {
+  font-size: 15px;
+}
+.scope p,
+.scope small {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.scope-row {
+  display: grid;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.scope .entry-check,
+.scope .text-action {
+  align-items: center;
+  min-height: 38px;
+}
+.scope .entry-check input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.scope .group-link {
+  padding: 0;
+  background: none;
+  min-height: 30px;
+}
 .choice-toggle {
   display: flex;
   align-items: flex-start;
@@ -161,7 +338,7 @@ details summary:hover {
   font-size: 13px;
   line-height: 1.55;
   color: #343f56;
-  margin: 8px 0;
+  margin: 4px 0;
   width: 100%;
 }
 .choice-toggle:hover {
@@ -330,7 +507,7 @@ details summary:hover {
   }
   .chooser-tools {
     position: sticky;
-    top: var(--topbar-height);
+    top: calc(var(--topbar-height) + 46px);
     background: white;
     border-bottom: 1px solid var(--line);
     padding-top: 8px;
@@ -339,14 +516,67 @@ details summary:hover {
   .pick-list {
     overflow: visible;
   }
+  .mobile-build {
+    position: sticky;
+    top: var(--topbar-height);
+    z-index: 3;
+    box-shadow: 0 0 0 4px var(--base);
+  }
+  .mobile-build button {
+    min-height: 34px;
+  }
+
+  .pick-list :is(button, input, select) {
+    scroll-margin-top: 225px;
+  }
   .build-options .select {
     max-width: 100%;
   }
 }
 @media (max-width: 640px) {
-  .builder .heading .action-row {
-    width: 100%;
+  /* The top bar already displays the page title. Keep actions within reach
+     when reviewing long drafts and reserve room for keyboard navigation. */
+  .builder .heading:has(.cv-actions) {
+    display: contents;
   }
+  .builder .heading:has(.cv-actions) > div:first-child {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .main.builder:has(.cv-actions) {
+    padding-top: 14px;
+    padding-bottom: calc(92px + env(safe-area-inset-bottom));
+  }
+  .builder .cv-actions {
+    width: 100%;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 5;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+    background: white;
+    box-shadow: 0 -4px 14px #272d6410;
+    border-top: 1px solid var(--line);
+  }
+  html:has(.cv-actions) {
+    scroll-padding-bottom: calc(75px + env(safe-area-inset-bottom));
+  }
+  body:has(.cv-actions) .toast {
+    bottom: calc(78px + env(safe-area-inset-bottom));
+  }
+  .cv-actions .download-menu {
+    top: auto;
+    bottom: calc(100% + 12px);
+    right: auto;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .cv-actions .btn {
+    min-height: 42px;
+  }
+
   .builder .action-row > button,
   .builder .menu-wrap {
     flex: 1;
@@ -354,8 +584,20 @@ details summary:hover {
   .menu-wrap .btn {
     width: 100%;
   }
+  .main.builder {
+    gap: 12px;
+  }
+  .builder .cv-actions {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 7px;
+  }
+  .cv-actions .btn {
+    padding-inline: 9px;
+    white-space: nowrap;
+  }
   .build-options {
-    padding: 12px;
+    padding: 0;
     gap: 9px;
   }
   .build-options .select {
@@ -364,15 +606,80 @@ details summary:hover {
   .build-options .reset {
     padding: 5px 7px;
   }
-  .build-options .segments button {
-    padding-inline: 7px;
+  .build-options .save-selection,
+  .build-options > .btn:not(.reset),
+  .build-options .reset {
     font-size: 12px;
+    padding: 3px 0;
+    min-height: 30px;
+  }
+  .build-options .btn svg {
+    display: none;
+  }
+  .build-options .reset {
+    padding-inline: 0;
+  }
+  .builder .chooser-tools {
+    padding: 9px;
+  }
+  .choice-id {
+    min-height: 34px;
+  }
+  .move button.icon.compact {
+    width: 36px;
+    height: 36px;
+  }
+  .choice-row {
+    padding-block: 5px 10px;
+  }
+  .chooser-tools .segments button {
+    padding-inline: 3px;
   }
   .paper {
     padding: 6% 5%;
   }
   .choice-toggle {
     font-size: 14px;
+  }
+}
+@media (max-width: 370px) {
+  .builder .cv-actions {
+    grid-template-columns: 1fr auto 1fr;
+    gap: 5px;
+  }
+  .cv-actions .btn {
+    font-size: 12px;
+    padding-inline: 7px;
+  }
+  .cv-actions .btn > svg:first-child {
+    display: none;
+  }
+}
+@media screen and (max-height: 525px) and (max-width: 850px) {
+  .builder .chooser-tools {
+    position: static;
+  }
+  .builder .pick-list :is(button, input, select) {
+    scroll-margin-top: 55px;
+  }
+}
+@media screen and (max-height: 425px) and (max-width: 640px) {
+  .builder .cv-actions {
+    position: static;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+    border: none;
+  }
+  .main.builder:has(.cv-actions) {
+    padding-bottom: 35px;
+  }
+  .cv-actions .download-menu {
+    top: calc(100% + 8px);
+    bottom: auto;
+  }
+  html:has(.cv-actions) {
+    scroll-padding-bottom: 6px;
   }
 }
 @page {
@@ -403,8 +710,8 @@ details summary:hover {
   .inspector,
   .toast,
   .heading,
+  .cv-actions,
   .build-options,
-  .position-edit,
   .alert,
   .mobile-build,
   .chooser,

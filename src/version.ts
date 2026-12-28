@@ -1,1 +1,1 @@
-export const atlasVersion = '2.0.1'
+export const atlasVersion = '2.1.0'

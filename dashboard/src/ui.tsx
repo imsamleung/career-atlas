@@ -1,7 +1,46 @@
-import type { ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { ArrowRight, Check, ChevronDown, ChevronRight, Copy, FileSearch, Search, X } from 'lucide-react'
 import { deliveryLabel, type Delivery, type Claim } from '../../src/shared/model.ts'
 import { useAtlas } from './context.ts'
+
+export function Modal({
+  title,
+  dismiss,
+  children,
+  className = '',
+}: {
+  title: string
+  dismiss: () => void
+  children: ReactNode
+  className?: string
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    const opener = document.activeElement
+    dialog.showModal()
+    return () => {
+      dialog.close()
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+    }
+  }, [])
+  return (
+    <dialog
+      className={'atlas-dialog ' + className}
+      aria-label={title}
+      ref={ref}
+      onCancel={(event) => {
+        event.preventDefault()
+        dismiss()
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) dismiss()
+      }}
+    >
+      <div className="dialog-body">{children}</div>
+    </dialog>
+  )
+}
 
 export function Heading({
   title,
@@ -212,7 +251,7 @@ export function ClaimRows({ items }: { items: Claim[] }) {
           <Code>{c.id}</Code>
           <span lang="en">{c.text}</span>
           {choice.ids.includes(c.id) ? (
-            <Check size={16} aria-label="已選入編輯器" />
+            <Check size={16} aria-label="已選入我的 CV" />
           ) : (
             <ChevronRight size={16} />
           )}

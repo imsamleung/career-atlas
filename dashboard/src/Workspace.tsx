@@ -1,19 +1,14 @@
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import {
   ArrowRight,
   BookOpen,
-  Check,
   Database,
   Download,
   FileJson,
   FolderOpen,
-  History,
   LockKeyhole,
   PanelRightOpen,
-  RefreshCw,
   Upload,
-  X,
-  ChevronRight,
 } from 'lucide-react'
 import {
   groupLabels,
@@ -22,12 +17,11 @@ import {
   type MergeGroup,
   type MergePreview,
 } from '../../src/shared/transfer.ts'
-import { fileText, request, useAtlas } from './context.ts'
+import { fileText, request, useAtlas, useUnsavedChanges } from './context.ts'
 import { Heading } from './ui.tsx'
 import { WelcomeGuide } from './UsageGuide.tsx'
-import { reviewLabels, type SavedEdition } from '../../src/shared/model.ts'
+import { reviewLabels } from '../../src/shared/model.ts'
 import type { Collection, ExchangeInput } from '../../src/core/schema.ts'
-import { Paper } from './Builder.tsx'
 import { EditRecord, Zone } from './Editing.tsx'
 import logo from './atlas.svg'
 
@@ -49,8 +43,9 @@ function describeIncoming(row: Incoming) {
   if ('ongoing' in row)
     parts.push((row.start_date ?? '日期未填') + ' – ' + (row.ongoing ? '至今' : (row.end_date ?? '未填')))
   if ('primary' in row) {
-    parts.push('首選 ' + row.primary.join('、'))
-    if (row.extra?.length) parts.push('增補 ' + row.extra.join('、'))
+    parts.push('預選 ' + row.primary.join('、'))
+    const suggestions = [...(row.extra ?? []), ...(row.alternatives ?? [])]
+    if (suggestions.length) parts.push('方向建議 ' + suggestions.join('、'))
   }
   if ('subject_id' in row) parts.push('對象 ' + row.subject_id)
   if ('source' in row && row.source) parts.push('來源 ' + row.source)
@@ -265,7 +260,9 @@ export function Welcome({ stamp, refresh }: Start) {
   const [mode, setMode] = useState<'create' | 'import'>('create')
   const nameInput = useRef<HTMLInputElement>(null)
   const [name, setName] = useState('')
-  const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  const [initialZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  const [zone, setZone] = useState(initialZone)
+  useUnsavedChanges(!!name || zone !== initialZone)
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
   async function start(event: FormEvent) {
@@ -289,9 +286,15 @@ export function Welcome({ stamp, refresh }: Start) {
           <img src={logo} alt="" width="36" height="36" />
           Career Atlas
         </div>
-        <a href={busy ? undefined : '/?demo'} aria-disabled={busy || undefined} className="btn">
+        <a
+          href={busy ? undefined : '/?demo'}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-disabled={busy || undefined}
+          className="btn"
+        >
           <PanelRightOpen size={16} />
-          試用示範
+          試用示範<span className="sr-only">（另開分頁）</span>
         </a>
       </header>
       <div className="welcome-content">
@@ -306,7 +309,7 @@ export function Welcome({ stamp, refresh }: Start) {
             <span>寫出下一份履歷。</span>
           </h1>
           <p>
-            填寫姓名和時區，開始整理自己的工作經歷。想先看看成品？按「試用示範」，用虛構資料試編一份英文履歷。
+            填寫姓名和時區，開始整理自己的工作經歷。想先看看成品？按「試用示範」，另開分頁用虛構資料試編一份英文履歷。
           </p>
           <WelcomeGuide importing={mode === 'import'} start={() => nameInput.current?.focus()} />
         </section>
@@ -446,79 +449,11 @@ function Backup() {
     </section>
   )
 }
-type VersionFile = { filename: string; text: string }
-function VersionReader({ file, close }: { file: VersionFile; close: () => void }) {
-  const { data } = useAtlas()
-  const ref = useRef<HTMLDialogElement>(null)
-  const [value] = useState<SavedEdition>(() => JSON.parse(file.text).edition)
-  useLayoutEffect(() => {
-    const dialog = ref.current!
-    dialog.showModal()
-    return () => dialog.close()
-  }, [])
-  return (
-    <dialog
-      className="version-reader"
-      ref={ref}
-      aria-label="已保存的私人版本"
-      onClose={close}
-      onClick={(event) => {
-        if (event.target === ref.current) ref.current.close()
-      }}
-      onKeyDown={(event) => event.stopPropagation()}
-    >
-      <div className="version-head">
-        <div>
-          <h2>
-            {value.title} · {value.format === 'cv' ? 'CV' : 'Résumé'}
-          </h2>
-          <small>
-            {new Date(value.created).toLocaleString('zh-HK', { timeZone: data.timezone })} · Atlas{' '}
-            {value.engine}
-          </small>
-        </div>
-        <button className="icon" aria-label="關閉已保存版本" onClick={() => ref.current?.close()}>
-          <X size={19} />
-        </button>
-      </div>
-      <div className="version-scroll">
-        <p>這是當時保存的私人紀錄，未套用後來的修訂。再次申請職位前，請在編輯器核對最新資料。</p>
-        <details>
-          <summary>當時選用的 {value.count} 句</summary>
-          <p>{value.ids.join('、')}</p>
-        </details>
-        <Paper packet={value.packet} />
-        <button className="btn" type="button" onClick={() => fileText(file.filename, file.text)}>
-          <Download size={16} />
-          下載私人版本
-        </button>
-      </div>
-    </dialog>
-  )
-}
 export function Settings() {
-  const { data, refresh, toast, reload, busy } = useAtlas()
-  const openedBy = useRef<HTMLButtonElement>(null)
-  const [version, present] = useState<VersionFile | null>(null)
-  const [opening, openingVersion] = useState('')
-  async function openVersion(id: string) {
-    openingVersion(id)
-    try {
-      present(await request<VersionFile>('versions/open', { stamp: data.stamp, id }))
-    } catch (e) {
-      toast(errorMessage(e))
-    } finally {
-      openingVersion('')
-    }
-  }
+  const { data, refresh, toast } = useAtlas()
   return (
     <>
-      <Heading title="資料管理" description="管理個人資料、匯入來源和已保存的履歷版本。">
-        <button className="btn" onClick={reload} disabled={busy}>
-          <RefreshCw size={16} />
-          重新載入
-        </button>
-      </Heading>
+      <Heading title="資料管理" description="管理個人檔、匯入經歷或備份整個工作區。" />
       <div className="settings-grid">
         <div>
           <section className="panel settings-card">
@@ -546,8 +481,8 @@ export function Settings() {
               label="編輯個人檔"
             />
             {data.location === 'local' && (
-              <a href="/?demo" className="text-action">
-                開啟獨立示範
+              <a href="/?demo" className="text-action" target="_blank" rel="noopener noreferrer">
+                另開分頁試用示範
                 <ArrowRight size={15} />
               </a>
             )}
@@ -571,50 +506,6 @@ export function Settings() {
         <div>
           <PrivateExport />
           {data.location === 'local' && <Backup />}
-          <section className="panel settings-card">
-            <h2>
-              <History size={18} />
-              已保存的履歷版本
-            </h2>
-            <p>選擇版本查看當時的成稿和選句。日後修訂不會改動這些私人紀錄。</p>
-            {version && (
-              <VersionReader
-                file={version}
-                close={() => {
-                  present(null)
-                  openedBy.current?.focus()
-                }}
-              />
-            )}
-            {!data.versions.length && (
-              <p className="storage-note">
-                <Check size={16} />
-                在履歷編輯器開啟「匯出」，選擇「{data.location === 'demo' ? '暫存示範版本' : '保存私人版本'}
-                」。
-              </p>
-            )}
-            {data.versions.map((v) => (
-              <button
-                className="saved-version"
-                disabled={!!opening}
-                onClick={(event) => {
-                  openedBy.current = event.currentTarget
-                  void openVersion(v.id)
-                }}
-                key={v.id}
-              >
-                <span>
-                  <strong>
-                    {v.title} · {v.format === 'cv' ? 'CV' : 'Résumé'}
-                  </strong>
-                  <small>
-                    {new Date(v.created).toLocaleString('zh-HK', { timeZone: data.timezone })} · {v.count} 句
-                  </small>
-                </span>
-                {opening === v.id ? <span role="status">讀取中…</span> : <ChevronRight size={17} />}
-              </button>
-            ))}
-          </section>
         </div>
       </div>
     </>

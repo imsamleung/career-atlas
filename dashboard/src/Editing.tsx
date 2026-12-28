@@ -1,8 +1,9 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useState, useEffect, useRef, type FormEvent } from 'react'
 import { Pencil, Plus, Trash2 } from 'lucide-react'
 import { evidenceLabels } from '../../src/shared/model.ts'
 import type { Edit } from '../../src/core/edit.ts'
-import { compactTitle, request, useAtlas } from './context.ts'
+import { compactTitle, request, useAtlas, type Revision } from './context.ts'
+import { Modal } from './ui.tsx'
 
 export function Zone({ value, change }: { value: string; change: (v: string) => void }) {
   const list = useId()
@@ -245,10 +246,84 @@ function Fields({ draft, set }: { draft: Edit; set: (value: Edit) => void }) {
             onChange={(e) => set({ ...draft, summary: e.target.value || undefined })}
           />
         </label>
-        <small>請核對簡介與目前原句。改寫簡介時會以所有首選原句作為依據。</small>
+        <small>請核對簡介與目前原句。改寫簡介時會以所有預選原句作為依據。</small>
       </>
     )
   const month = (s: string | null) => (s?.length === 10 ? 'date' : 'month')
+  if (draft.kind === 'employer')
+    return (
+      <>
+        <label>
+          僱主名稱
+          <input
+            required
+            maxLength={140}
+            value={draft.title}
+            onChange={(e) => set({ ...draft, title: e.target.value })}
+          />
+        </label>
+        <small>同一僱主的所有任職會一併改名。下一步會列出受影響的職位。</small>
+      </>
+    )
+  if (draft.kind === 'education')
+    return (
+      <>
+        <label>
+          院校名稱
+          <input
+            required
+            maxLength={140}
+            value={draft.title}
+            onChange={(e) => set({ ...draft, title: e.target.value })}
+          />
+        </label>
+        <label>
+          學歷或資格
+          <input
+            required
+            maxLength={800}
+            value={draft.qualification}
+            onChange={(e) => set({ ...draft, qualification: e.target.value })}
+          />
+        </label>
+        <div className="edit-pair">
+          <label>
+            開始日期
+            <input
+              type={month(draft.start)}
+              value={draft.start ?? ''}
+              onChange={(e) => set({ ...draft, start: e.target.value || null })}
+            />
+          </label>
+          <label>
+            結束日期
+            <input
+              type={month(draft.end)}
+              value={draft.end ?? ''}
+              onChange={(e) => set({ ...draft, end: e.target.value || null })}
+            />
+          </label>
+          <label>
+            等級
+            <input
+              maxLength={800}
+              value={draft.classification ?? ''}
+              onChange={(e) => set({ ...draft, classification: e.target.value || null })}
+            />
+          </label>
+          <label>
+            CGPA
+            <input
+              maxLength={800}
+              placeholder="例如 3.6 / 4"
+              value={draft.cgpa ?? ''}
+              onChange={(e) => set({ ...draft, cgpa: e.target.value || null })}
+            />
+          </label>
+        </div>
+        <small>日期、等級和 CGPA 可留空。</small>
+      </>
+    )
   return (
     <>
       <label>
@@ -295,18 +370,46 @@ interface Preview {
   digest: string
   summary: string[]
 }
-export function EditRecord({ initial, label }: { initial: Edit; label: string }) {
+export function EditRecord({ initial, label }: Revision) {
+  const { edit, busy } = useAtlas()
+  return (
+    <button
+      className="btn"
+      type="button"
+      disabled={busy}
+      onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true })
+        edit({ initial, label })
+      }}
+    >
+      <Pencil size={15} />
+      {label}
+    </button>
+  )
+}
+
+export function EditDialog({ initial, label, close }: Revision & { close: () => void }) {
   const { data, refresh, toast } = useAtlas()
-  const [draft, set] = useState<Edit | null>(null)
+  const [draft, set] = useState<Edit>(initial)
   const [preview, review] = useState<Preview | null>(null)
+  const [discard, askDiscard] = useState(false)
+  const title = useRef<HTMLHeadingElement>(null)
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
   const [checked, check] = useState(false)
-  function close() {
-    set(null)
-    review(null)
-    check(false)
-    warn('')
+  useEffect(() => {
+    if (preview || discard) title.current?.focus()
+    else
+      title.current
+        ?.closest('form')
+        ?.querySelector<HTMLElement>('fieldset input,fieldset textarea,fieldset select')
+        ?.focus({ preventScroll: true })
+  }, [preview, discard])
+  function dismiss() {
+    if (busy) return
+    if (discard) askDiscard(false)
+    else if (preview || JSON.stringify(draft) !== JSON.stringify(initial)) askDiscard(true)
+    else close()
   }
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -329,59 +432,78 @@ export function EditRecord({ initial, label }: { initial: Edit; label: string })
       wait(false)
     }
   }
-  if (!draft)
-    return (
-      <button className="btn" type="button" onClick={() => set(initial)}>
-        <Pencil size={15} />
-        {label}
-      </button>
-    )
   return (
-    <form className="workspace-form edit-record" onSubmit={submit}>
-      <h3>{preview ? '核對修訂' : label}</h3>
-      {preview ? (
-        <>
-          <ul>
-            {preview.summary.map((s, i) => (
-              <li key={i}>{s}</li>
-            ))}
-          </ul>
-          <label className="entry-check">
-            <input type="checkbox" checked={checked} onChange={(e) => check(e.target.checked)} />
-            我已核對修訂及相關影響。
-          </label>
-        </>
-      ) : (
-        <fieldset disabled={busy}>
-          <Fields draft={draft} set={set} />
-        </fieldset>
-      )}
-      {error && (
-        <p role="alert" className="entry-error">
-          {error}
-        </p>
-      )}
-      <div className="action-row">
-        <button type="button" className="btn" disabled={busy} onClick={close}>
-          取消
-        </button>
-        {preview && (
-          <button
-            type="button"
-            className="btn"
-            disabled={busy}
-            onClick={() => {
-              review(null)
-              check(false)
-            }}
-          >
-            返回編輯
-          </button>
+    <Modal title={label} dismiss={dismiss}>
+      <form
+        className="workspace-form edit-record"
+        onSubmit={(e) => {
+          if (discard) e.preventDefault()
+          else void submit(e)
+        }}
+      >
+        <h2 ref={title} tabIndex={-1}>
+          {discard ? '捨棄未儲存的修訂？' : preview ? '核對修訂' : label}
+        </h2>
+        {discard ? (
+          <>
+            <p>捨棄後無法找回這次修改。已儲存的資料不受影響。</p>
+            <div className="action-row">
+              <button className="btn primary" type="button" onClick={() => askDiscard(false)}>
+                繼續編輯
+              </button>
+              <button className="btn discard" type="button" onClick={close}>
+                捨棄修改
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {preview ? (
+              <>
+                <ul>
+                  {preview.summary.map((s, i) => (
+                    <li key={i}>{s}</li>
+                  ))}
+                </ul>
+                <label className="entry-check">
+                  <input type="checkbox" checked={checked} onChange={(e) => check(e.target.checked)} />
+                  我已核對修訂及相關影響。
+                </label>
+              </>
+            ) : (
+              <fieldset disabled={busy}>
+                <Fields draft={draft} set={set} />
+              </fieldset>
+            )}
+            {error && (
+              <p role="alert" className="entry-error">
+                {error}
+              </p>
+            )}
+            <div className="action-row">
+              <button type="button" className="btn" disabled={busy} onClick={dismiss}>
+                取消
+              </button>
+              {preview && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busy}
+                  onClick={() => {
+                    review(null)
+                    check(false)
+                  }}
+                >
+                  返回編輯
+                </button>
+              )}
+              <button type="submit" className="btn primary" disabled={busy || (!!preview && !checked)}>
+                {preview ? '儲存修訂' : '預覽修訂'}
+              </button>
+            </div>
+          </>
         )}
-        <button type="submit" className="btn primary" disabled={busy || (!!preview && !checked)}>
-          {preview ? '儲存修訂' : '預覽修訂'}
-        </button>
-      </div>
-    </form>
+      </form>
+    </Modal>
   )
 }

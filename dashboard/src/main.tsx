@@ -9,25 +9,36 @@ import {
   Menu,
   PanelLeft,
   RefreshCw,
+  Plus,
+  Settings2,
+  BriefcaseBusiness,
   Search,
   X,
 } from 'lucide-react'
-import { type Format, type Snapshot } from '../../src/shared/model.ts'
-import { preset, reconcile, type Choice } from './choices.ts'
+import { cvPositions, type Snapshot } from '../../src/shared/model.ts'
+import { changed, preset, reconcile, scopeOf, type Choice } from './choices.ts'
 import {
   AtlasContext,
   pages,
+  workPages,
+  toolsPages,
+  type Revision,
+  useAtlas,
   personBadge,
+  useUnsavedChanges,
   request,
   type IntakeKind,
   type Page,
   type Panel,
   type PanelType,
 } from './context.ts'
-import { Overview, Timeline } from './Overview.tsx'
+import { Overview, Timeline, Education, Claims } from './Overview.tsx'
 import { Projects, Skills, Evidence, Portfolio, Quality } from './Catalog.tsx'
 import { Inspector } from './Inspector.tsx'
 import { Capture, NextStep, positionDraft, type CaptureDraft } from './Capture.tsx'
+import { EditDialog } from './Editing.tsx'
+import { Versions } from './Versions.tsx'
+import { Heading } from './ui.tsx'
 import { Welcome, Settings } from './Workspace.tsx'
 import { Builder } from './Builder.tsx'
 import { WorkspaceGuide } from './UsageGuide.tsx'
@@ -36,6 +47,7 @@ import './style.css'
 import './builder.css'
 import './workspace.css'
 import './guide.css'
+import './layout.css'
 
 function locationPage(): Page {
   const key = window.location.hash.slice(1)
@@ -44,18 +56,42 @@ function locationPage(): Page {
 function workspaceLabel(data: Snapshot) {
   return data.location === 'demo' ? '示範工作區' : '私人工作區'
 }
-function Navigation({
-  page,
-  go,
-  data,
-  close,
-}: {
-  page: Page
-  go: (page: Page) => void
-  data: Snapshot
-  close: () => void
-}) {
-  const groups = new Set(Object.values(pages).map((p) => p.group))
+function section(page: Page): Page {
+  if (workPages.some((p) => p === page)) return 'timeline'
+  if (toolsPages.some((p) => p === page)) return 'settings'
+  return page
+}
+function SectionLinks({ page }: { page: Page }) {
+  const { go } = useAtlas()
+  const root = section(page)
+  const links = root === 'timeline' ? workPages : root === 'settings' ? toolsPages : null
+  if (!links) return null
+  return (
+    <nav
+      aria-label={root === 'timeline' ? '工作經歷' : '工作區工具'}
+      className={'section-links ' + root + '-links'}
+    >
+      {links.map((id) => {
+        const { name, icon: Icon } = pages[id]
+        return (
+          <button key={id} aria-current={id === page ? 'page' : undefined} onClick={() => go(id)}>
+            <Icon size={16} />
+            {id === 'settings' ? '資料管理' : name}
+          </button>
+        )
+      })}
+    </nav>
+  )
+}
+function Navigation({ page, close }: { page: Page; close: () => void }) {
+  const { data, go, capture } = useAtlas()
+  const buttons = [
+    ['overview', pages.overview.icon, '首頁'],
+    ['timeline', BriefcaseBusiness, '工作經歷'],
+    ['builder', pages.builder.icon, '我的 CV'],
+    ['versions', pages.versions.icon, '版本紀錄'],
+  ] as const
+  const active = section(page)
   return (
     <>
       <div className="brand">
@@ -65,30 +101,28 @@ function Navigation({
           <X size={18} />
         </button>
       </div>
-      <nav aria-label="主選單">
-        {[...groups].map((group) => (
-          <div className="nav-group" key={group}>
-            <div className="nav-group-name">{group}</div>
-            {(Object.keys(pages) as Page[])
-              .filter((key) => pages[key].group === group)
-              .map((key) => {
-                const { icon: Icon, name } = pages[key]
-                const count =
-                  key === 'projects' ? data.projects.length : key === 'portfolio' ? data.sites.length : 0
-                return (
-                  <button key={key} onClick={() => go(key)} aria-current={key === page ? 'page' : undefined}>
-                    <Icon size={18} />
-                    {name}
-                    {count > 0 && <span>{count}</span>}
-                    {key === 'quality' && data.health.some((c) => c.ok === false) && (
-                      <i className="problem" />
-                    )}
-                  </button>
-                )
-              })}
-          </div>
+      <button className="btn add-button" onClick={() => capture(data.jobs.length ? 'claim' : 'job')}>
+        <Plus size={16} />
+        新增紀錄
+      </button>
+      <nav aria-label="主選單" className="nav-group primary-nav">
+        {buttons.map(([id, Icon, name]) => (
+          <button key={id} onClick={() => go(id)} aria-current={id === active ? 'page' : undefined}>
+            <Icon size={18} />
+            {name}
+            {id === 'versions' && !!data.versions.length && (
+              <span aria-hidden="true">{data.versions.length}</span>
+            )}
+          </button>
         ))}
       </nav>
+      <div className="nav-group settings-nav">
+        <button aria-current={active === 'settings' ? 'page' : undefined} onClick={() => go('settings')}>
+          <Settings2 size={18} />
+          工作區設定
+          {data.health.some((c) => c.ok === false) && <i className="problem" aria-label="資料待處理" />}
+        </button>
+      </div>
       <div className="nav-foot">
         <div className="user-badge">{personBadge(data.name)}</div>
         <div>
@@ -106,12 +140,17 @@ function App() {
   const [data, setData] = useState<Snapshot | null>(null)
   // The most recent selection comes first. Drafts stay in this tab's memory only.
   const [drafts, setDrafts] = useState<Choice[]>([])
+  const [lastRead, setLastRead] = useState('')
   const [stale, pauseOutput] = useState('')
-  const [allClaims, showAllClaims] = useState(false)
+  const [preview, showPreview] = useState(false)
+  const [editing, edit] = useState<Revision | null>(null)
   const choice = drafts[0]
   const [page, setPage] = useState<Page>(locationPage)
   const [input, setInput] = useState<{ kind: IntakeKind; ids: string[] }>({ kind: 'job', ids: [] })
   const [forms, setForms] = useState<Partial<Record<IntakeKind, CaptureDraft>>>({})
+  const pending = useUnsavedChanges(
+    !!editing || Object.keys(forms).length > 0 || drafts.some((d) => !d.saved && changed(d)),
+  )
   const currentWorkspace = useRef('')
   const latestRead = useRef(0)
   const [stack, setStack] = useState<Panel[]>([])
@@ -132,6 +171,20 @@ function App() {
     try {
       const next = await request<Snapshot | { setup: true; stamp: string }>('data')
       if (latestRead.current !== read) return false
+      if (
+        currentWorkspace.current &&
+        ('setup' in next || next.workspaceId !== currentWorkspace.current) &&
+        pending.current
+      ) {
+        if (
+          !window.confirm(
+            '本機服務已切換工作區。載入新工作區會清除本分頁尚未儲存的內容。要捨棄草稿並繼續嗎？',
+          )
+        ) {
+          pauseOutput('本機工作區已切換。請先回到原工作區再重新載入。')
+          return false
+        }
+      }
       if ('setup' in next) {
         currentWorkspace.current = ''
         setSetup(next.stamp)
@@ -149,12 +202,13 @@ function App() {
       if (switched) {
         setInput({ kind: 'job', ids: [] })
         setForms({})
-        showAllClaims(false)
+        showPreview(false)
       }
       setDrafts((previous) => reconcile(switched ? [] : previous, next))
       pauseOutput('')
       setStack([])
       setError('')
+      setLastRead(new Date().toLocaleString('zh-HK', { timeZone: next.timezone }))
       setData(next)
       return true
     } catch (e) {
@@ -170,15 +224,15 @@ function App() {
     } finally {
       if (latestRead.current === read) setBusy(false)
     }
-  }, [])
+  }, [pending])
   useEffect(() => {
     void reload()
   }, [reload])
   const inspect = useCallback((type: PanelType, id = '') => {
     setStack((s) => [...s.filter((p) => !(type === p.type && id === p.id)).slice(-9), { type, id }])
   }, [])
-  function go(target: Page, all = false) {
-    showAllClaims(all)
+  function go(target: Page, paper = false) {
+    showPreview(paper)
     menu.current?.close()
     setStack([])
     window.location.hash = target
@@ -187,6 +241,11 @@ function App() {
   }
   useEffect(() => {
     const navigate = () => {
+      if (editing) {
+        window.history.replaceState(null, '', '#' + page)
+        return
+      }
+      if (locationPage() !== page) showPreview(false)
       setPage(locationPage())
       setStack([])
       window.scrollTo(0, 0)
@@ -194,6 +253,7 @@ function App() {
     const keys = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
+        if (document.querySelector('dialog[open]:not(.nav-dialog)')) return
         menu.current?.close()
         inspect('search')
       }
@@ -204,7 +264,7 @@ function App() {
       window.removeEventListener('hashchange', navigate)
       window.removeEventListener('keydown', keys)
     }
-  }, [inspect])
+  }, [inspect, editing, page])
   useEffect(() => {
     document.title = (setup ? '開始使用' : pages[page].name) + ' · Career Atlas'
   }, [page, setup])
@@ -239,27 +299,45 @@ function App() {
         )}
       </main>
     )
+  const positions = cvPositions(data)
   const setChoice = (next: Choice) => {
-    setDrafts((prev) => [next, ...prev.filter((d) => d.key !== next.key || d.format !== next.format)])
+    setDrafts((prev) => [{ ...next, saved: undefined }, ...prev.filter((d) => d.key !== next.key)])
   }
-  const selectVersion = (key: string, format: Format, reset = false) => {
-    const p = data.positions.find((p) => p.key === key)
+  const selectVersion = (key: string, reset = false) => {
+    const p = positions.find((p) => p.key === key)
     if (!p) return
-    const saved = !reset && drafts.find((d) => d.key === key && d.format === format)
-    setChoice(saved || preset(p, format))
+    setDrafts((prev) => [
+      (!reset && prev.find((d) => d.key === key)) || preset(p),
+      ...prev.filter((d) => d.key !== key),
+    ])
   }
-  const builder = (key?: string, all = false) => {
-    if (key) selectVersion(key, choice.format)
-    go('builder', all)
+  const builder = (key?: string, paper = false) => {
+    if (key) selectVersion(key)
+    go('builder', paper)
   }
-  const navigation = <Navigation page={page} data={data} go={go} close={() => menu.current?.close()} />
+  const navigation = <Navigation page={page} close={() => menu.current?.close()} />
+  const readAgain = () => {
+    void reload().then((ok) => {
+      if (ok) toast('已從' + workspaceLabel(data) + '重新載入')
+    })
+  }
   const screens = {
     overview: <Overview />,
     timeline: <Timeline />,
     projects: <Projects />,
+    claims: <Claims />,
+    education: <Education />,
+    versions: <Versions />,
     skills: <Skills />,
     evidence: <Evidence />,
-    builder: data.positions.length ? <Builder key={data.stamp} all={allClaims} /> : <NextStep />,
+    builder: positions.length ? (
+      <Builder key={data.stamp} showPaper={preview} onPaper={showPreview} />
+    ) : (
+      <>
+        <Heading title="我的 CV" />
+        <NextStep />
+      </>
+    ),
     capture: (
       <Capture
         kind={input.kind}
@@ -282,7 +360,7 @@ function App() {
       />
     ),
     portfolio: <Portfolio />,
-    quality: <Quality />,
+    quality: <Quality lastRead={lastRead} />,
     settings: <Settings key={data.stamp} />,
   }
   return (
@@ -294,12 +372,24 @@ function App() {
         pauseOutput,
         setChoice,
         selectVersion,
+        edit,
+        editing: !!editing,
+        saved: (edition) => {
+          setData((prev) =>
+            prev && prev.workspaceId === data.workspaceId
+              ? { ...prev, versions: [edition, ...prev.versions.filter((v) => v.id !== edition.id)] }
+              : prev,
+          )
+          setDrafts((prev) =>
+            prev.map((d) => (d === choice ? { ...d, saved: { id: edition.id, stamp: data.stamp } } : d)),
+          )
+        },
         builder,
         capture: (kind, ids = []) => {
           // A selection brought in from the builder is already a draft, even
           // before the first keystroke. Never overwrite one in progress.
           if (kind === 'position' && ids.length && !forms.position) {
-            setForms((old) => ({ ...old, position: positionDraft(ids) }))
+            setForms((old) => ({ ...old, position: positionDraft(ids, scopeOf(choice)) }))
             setInput({ kind, ids: [] })
           } else setInput({ kind, ids })
           go('capture')
@@ -309,11 +399,7 @@ function App() {
         toast,
         busy,
         refresh: reload,
-        reload: () => {
-          void reload().then((ok) => {
-            if (ok) toast('已從' + workspaceLabel(data) + '重新載入')
-          })
-        },
+        reload: readAgain,
       }}
     >
       <div className={'workspace' + (collapsed ? ' collapsed' : '')}>
@@ -358,13 +444,9 @@ function App() {
               <button
                 className="icon"
                 aria-label="重新讀取資料"
-                title={'從' + workspaceLabel(data) + '重新讀取'}
+                title={'從' + workspaceLabel(data) + '重新讀取 · 上次讀取 ' + lastRead}
                 disabled={busy}
-                onClick={() =>
-                  void reload().then((ok) => {
-                    if (ok) toast('已從' + workspaceLabel(data) + '重新載入')
-                  })
-                }
+                onClick={readAgain}
               >
                 <RefreshCw size={17} className={busy ? 'spin' : ''} />
               </button>
@@ -382,7 +464,18 @@ function App() {
               {window.location.search === '?demo' && <a href="/">返回私人工作區</a>}
             </div>
           )}
-          <main className={'main ' + page}>{screens[page]}</main>
+          <main className={'main ' + page}>
+            {page !== 'builder' && stale && (
+              <div className="alert review-choice" role="alert">
+                <span>{stale}</span>
+                <button className="btn" disabled={busy} onClick={reload}>
+                  重新載入並核對
+                </button>
+              </div>
+            )}
+            <SectionLinks page={page} />
+            {screens[page]}
+          </main>
         </div>
       </div>
       {!!stack.length && (
@@ -394,6 +487,7 @@ function App() {
           notice={notice}
         />
       )}
+      {editing && <EditDialog {...editing} close={() => edit(null)} />}
       {!stack.length && notice && (
         <div className="toast" role="status">
           {notice}

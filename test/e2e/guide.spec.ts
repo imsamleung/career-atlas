@@ -37,10 +37,13 @@ test('說明按頁面切換，鍵盤操作不會打開搜尋或重設履歷選�
     for (const [key, title] of [
       ['timeline', '任職時間線'],
       ['projects', '工作項目'],
-      ['skills', '技能矩陣'],
+      ['skills', '技能'],
+      ['claims', '履歷原句'],
+      ['education', '學歷'],
+      ['versions', '版本紀錄'],
       ['evidence', '成果與證據'],
       ['portfolio', '網站案例'],
-      ['settings', '資料管理'],
+      ['settings', '工作區設定'],
       ['quality', '資料檢查'],
     ]) {
       await page.goto(url + '/#' + key)
@@ -57,8 +60,8 @@ test('說明按頁面切換，鍵盤操作不會打開搜尋或重設履歷選�
     await page.goto(url + '/#overview')
     await expect(page.locator('main.overview')).toBeVisible()
     await help(page).click()
-    await action(page, '開啟履歷編輯器').click()
-    await expect(page.getByRole('heading', { name: '履歷編輯器', exact: true })).toBeFocused()
+    await action(page, '開啟我的 CV').click()
+    await expect(page.locator('main.builder .heading h1')).toBeFocused()
     await page.getByRole('button', { name: '全部原句', exact: true }).click()
     const remove = page.getByRole('button', { name: /^移除 OC1/ })
     await remove.click()

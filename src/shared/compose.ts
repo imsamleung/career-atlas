@@ -1,13 +1,46 @@
-import { defaults, period, type Claim, type Format, type Packet, type ResumeData } from './model.ts'
+import {
+  cvPositions,
+  defaults,
+  jobReady,
+  period,
+  type Claim,
+  type CvScope,
+  type Format,
+  type Packet,
+  type ResumeData,
+} from './model.ts'
 
 export class SelectionError extends Error {}
 
-export function compose(data: ResumeData, kind: Format, key: string, custom?: string[]) {
-  const pos = data.positions.find((p) => p.key === key)
+// The web editor always sends an explicit scope. Omission preserves the two
+// original CLI contracts for existing scripts, including their job coverage.
+export function compose(data: ResumeData, kind: Format, key: string, custom?: string[], scope?: CvScope) {
+  if (scope && kind !== 'cv') throw new SelectionError('請使用 CV 選材。')
+  const pos = (scope ? cvPositions(data) : data.positions).find((p) => p.key === key)
   if (!pos) throw new SelectionError('請選擇有效的求職方向')
   if (pos.gaps.length) throw new SelectionError('此方向有未解決的待辦')
-  if (data.blockers.length) throw new SelectionError(data.blockers.join('、'))
-  const ids = custom ?? defaults(pos, kind)
+  const includedJobs = new Set(scope?.includeJobs)
+  const omitted = new Set(scope?.omitSchools)
+  if (
+    scope &&
+    (includedJobs.size !== scope.includeJobs.length ||
+      omitted.size !== scope.omitSchools.length ||
+      data.jobs.filter((j) => includedJobs.has(j.id)).length !== includedJobs.size ||
+      data.schools.filter((s) => omitted.has(s.id)).length !== omitted.size)
+  )
+    throw new SelectionError('請核對本次列出的任職及學歷。')
+  const warnings = new Set(data.warnings)
+  const blockers = new Set(data.blockers)
+  const education = data.schools
+    .filter((school) => {
+      if (omitted.has(school.id)) return false
+      school.warnings.forEach((w) => warnings.add(w))
+      school.blockers.forEach((w) => blockers.add(w))
+      return true
+    })
+    .map((s) => s.row)
+  if (blockers.size) throw new SelectionError([...blockers].join('、'))
+  const ids = custom ?? (scope ? pos.primary : defaults(pos, kind))
   if (!ids.length) throw new SelectionError('請至少選擇一句履歷素材')
   if (new Set(ids).size !== ids.length) throw new SelectionError('同一句只可選取一次')
   const selected = ids.map((id) => {
@@ -19,12 +52,11 @@ export function compose(data: ResumeData, kind: Format, key: string, custom?: st
     if (conflict) throw new SelectionError(id + ' 和 ' + conflict + ' 須擇一使用')
     return claim
   })
-  const warnings = new Set(data.warnings)
   const experience: Packet['experience'] = []
   for (const job of data.jobs) {
     const rows = selected.filter((c) => c.roleId === job.id)
-    if (!rows.length && kind === 'resume') continue
-    if (!job.start || (!job.end && !job.ongoing) || job.source.status === 'draft' || job.source.gaps.length) {
+    if (!rows.length && (scope ? !includedJobs.has(job.id) : kind === 'resume')) continue
+    if (!jobReady(job)) {
       throw new SelectionError(job.title + ' 的任職資料尚未確定')
     }
     if (job.source.status === 'needs-confirmation') warnings.add(job.source.title + ' 待本人覆核')
@@ -56,7 +88,7 @@ export function compose(data: ResumeData, kind: Format, key: string, custom?: st
     summary: missing.length || pos.summaryPending ? null : (pos.summary ?? null),
     skills: pos.skills.filter((id) => included.has(id)).map((id) => skillNames.get(id)!),
     experience,
-    education: data.education,
+    education,
     languages: data.languages,
   }
   if (pos.summaryPending) warnings.add('簡介尚待覆核，已在成稿省略。')

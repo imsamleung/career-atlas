@@ -91,7 +91,7 @@ describe('Standalone CLI with an empty search path', () => {
     expect(run(dir, 'check')).toContain('2 個方向')
     expect(run(dir, 'timeline')).toContain('Outreach Coordinator')
     expect(run(dir, 'find', 'OC2')).toContain('volunteers')
-    expect(run(dir, 'preview', 'volunteers')).toContain('完整 CV 增補')
+    expect(run(dir, 'preview', 'volunteers')).toContain('補充建議（舊版 cv 會納入）')
     expect(JSON.parse(run(dir, 'cv', 'volunteers', '--json')).experience[0].projects[0].bullets).toHaveLength(
       2,
     )

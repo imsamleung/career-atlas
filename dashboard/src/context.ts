@@ -1,7 +1,8 @@
 import type { Entry } from '../../src/core/intake.ts'
+import type { Edit } from '../../src/core/edit.ts'
 import type { Choice } from './choices.ts'
 export type IntakeKind = Entry['kind']
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef } from 'react'
 import {
   BookOpenCheck,
   BriefcaseBusiness,
@@ -13,28 +14,37 @@ import {
   LayoutDashboard,
   ShieldCheck,
   Workflow,
+  History,
+  GraduationCap,
+  Quote,
 } from 'lucide-react'
 import {
   engagements,
   type Claim,
-  type Format,
+  type Edition,
   type Position,
   type Snapshot,
   type Job,
 } from '../../src/shared/model.ts'
 
 export const pages = {
-  overview: { name: '總覽', icon: LayoutDashboard, group: '資料庫' },
-  timeline: { name: '任職時間線', icon: CalendarRange, group: '資料庫' },
-  projects: { name: '工作項目', icon: BriefcaseBusiness, group: '資料庫' },
-  skills: { name: '技能矩陣', icon: Workflow, group: '資料庫' },
-  evidence: { name: '成果與證據', icon: BookOpenCheck, group: '資料庫' },
-  builder: { name: '履歷編輯器', icon: FileText, group: '選材與展示' },
-  portfolio: { name: '網站案例', icon: Globe, group: '選材與展示' },
-  capture: { name: '新增紀錄', icon: FilePlus2, group: '維護' },
-  settings: { name: '資料管理', icon: Database, group: '維護' },
-  quality: { name: '資料檢查', icon: ShieldCheck, group: '維護' },
+  overview: { name: '首頁', icon: LayoutDashboard },
+  timeline: { name: '任職時間線', icon: CalendarRange },
+  projects: { name: '工作項目', icon: BriefcaseBusiness },
+  claims: { name: '履歷原句', icon: Quote },
+  skills: { name: '技能', icon: Workflow },
+  education: { name: '學歷', icon: GraduationCap },
+  evidence: { name: '成果與證據', icon: BookOpenCheck },
+  builder: { name: '我的 CV', icon: FileText },
+  versions: { name: '版本紀錄', icon: History },
+  portfolio: { name: '網站案例', icon: Globe },
+  capture: { name: '新增紀錄', icon: FilePlus2 },
+  settings: { name: '工作區設定', icon: Database },
+  quality: { name: '資料檢查', icon: ShieldCheck },
 }
+export const workPages = ['timeline', 'projects', 'claims', 'skills', 'evidence', 'education'] as const
+export const toolsPages = ['settings', 'quality', 'portfolio'] as const
+export type Revision = { initial: Edit; label: string }
 export type Page = keyof typeof pages
 export type PanelType =
   'project' | 'job' | 'skill' | 'claim' | 'evidence' | 'notes' | 'website' | 'search' | 'source'
@@ -43,13 +53,16 @@ interface Atlas {
   data: Snapshot
   go: (page: Page) => void
   inspect: (type: PanelType, id?: string) => void
-  builder: (key?: string, all?: boolean) => void
+  builder: (key?: string, preview?: boolean) => void
+  edit: (request: Revision) => void
+  editing: boolean
+  saved: (edition: Edition) => void
   capture: (kind: IntakeKind, ids?: string[]) => void
   choice: Choice
   stale: string
   pauseOutput: (reason: string) => void
   setChoice: (next: Choice) => void
-  selectVersion: (key: string, format: Format, reset?: boolean) => void
+  selectVersion: (key: string, reset?: boolean) => void
   toast: (message: string) => void
   refresh: () => Promise<boolean>
   reload: () => void
@@ -61,8 +74,30 @@ export function useAtlas() {
   if (!ctx) throw new Error('未載入資料庫')
   return ctx
 }
+// Drafts live only in this tab. Register the native close/reload prompt
+// exactly while an unsaved form, correction, or selection is present.
+export function useUnsavedChanges(active: boolean) {
+  const pending = useRef(active)
+  useLayoutEffect(() => {
+    pending.current = active
+    if (!active) return
+    const leave = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', leave)
+    return () => window.removeEventListener('beforeunload', leave)
+  }, [active])
+  return pending
+}
 export function canUseInPosition(claim: Claim) {
   return !!claim.roleId && !claim.blocked
+}
+export function needsProfileReview(data: Snapshot) {
+  return data.profileStatus !== 'user-confirmed' || data.profileGaps.length > 0
+}
+export function pendingTotal(data: Snapshot) {
+  return data.pending.length + Number(needsProfileReview(data))
 }
 export function nextResumeStep(data: Snapshot) {
   if (!data.jobs.length) return 'job'
@@ -78,7 +113,7 @@ export const resumeSteps = {
   },
   position: {
     title: '求職方向',
-    tip: '已有可用原句。填寫想申請的職位，將至少一句相關成果設為「首選」，就可以預覽履歷。',
+    tip: '已經有可用原句，可以預覽第一份 CV。',
   },
 }
 export function personBadge(name: string) {

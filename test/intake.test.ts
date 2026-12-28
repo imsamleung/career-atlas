@@ -238,7 +238,7 @@ describe('Create and revise native records', () => {
       ongoing: false,
     })
     expect(info).toContain('相關求職方向 · Community Outreach')
-    expect(info).toContain('所有完整 CV')
+    expect(info).toContain('選用此任職的 CV')
     expect(ready(db.read()).data.positions[0]).toMatchObject({
       status: 'needs-confirmation',
       confirmed_on: null,

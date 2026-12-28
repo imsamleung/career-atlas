@@ -69,6 +69,7 @@ export interface Claim {
   reviewNotes?: string[]
 }
 export interface Position {
+  temporary?: boolean
   key: string
   title: string
   primary: string[]
@@ -87,6 +88,20 @@ export interface Education {
   results: string[]
   awards: string[]
 }
+// Editing metadata is kept separate from the public education rows in Packet.
+export interface School extends Reference {
+  row: Education
+  start: string | null
+  end: string | null
+  classification: string | null
+  cgpa: string | null
+  warnings: string[]
+  blockers: string[]
+}
+export interface CvScope {
+  includeJobs: string[]
+  omitSchools: string[]
+}
 export interface ResumeData {
   name: string
   languages: string[]
@@ -95,7 +110,7 @@ export interface ResumeData {
   claims: Claim[]
   positions: Position[]
   skills: { id: string; name: string; group: string }[]
-  education: Education[]
+  schools: School[]
   warnings: string[]
   blockers: string[]
 }
@@ -216,6 +231,30 @@ export function months(job: Job) {
 }
 export function defaults(p: Position, kind: Format) {
   return [...p.primary, ...(kind === 'cv' ? p.extra : [])]
+}
+export function jobReady(job: Job) {
+  return !!(job.start && (job.end || job.ongoing) && job.source.status !== 'draft' && !job.source.gaps.length)
+}
+// The first CV is a projection of existing work, never written to Atlas JSON v1.
+export function cvPositions(data: ResumeData): Position[] {
+  if (data.positions.length) return data.positions
+  const jobs = new Set(data.jobs.filter(jobReady).map((j) => j.id))
+  const candidates = data.claims.filter((c) => c.roleId && !c.blocked)
+  const first = candidates.find((c) => jobs.has(c.roleId!)) ?? candidates[0]
+  if (!first) return []
+  return [
+    {
+      temporary: true,
+      key: 'my-cv',
+      title: '我的 CV',
+      primary: [first.id],
+      extra: [],
+      alternatives: [],
+      skills: data.skills.map((s) => s.id),
+      supports: [],
+      gaps: [],
+    },
+  ]
 }
 export function directions(data: ResumeData, id: string) {
   return data.positions.filter((p) => [...p.primary, ...p.extra, ...p.alternatives].includes(id))

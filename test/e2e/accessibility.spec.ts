@@ -32,10 +32,11 @@ async function check(page: Page, state: string) {
 // opaque sRGB surfaces, so verify their actual colors without rounding.
 test('單位數計數及矩陣空格符號在實際底色上清晰可辨', async ({ page }) => {
   for (const [name, selector, surface] of [
-    ['overview', '.count', '.count'],
+    ['versions', '.count', '.count'],
     ['skills', '.matrix-null', 'td'],
   ]) {
     await page.goto('/#' + name)
+    if (name === 'skills') await page.getByRole('button', { name: '技能矩陣' }).click()
     const mark = page.locator(selector).first()
     const ratio = await mark.evaluate((el, surface) => {
       function luminance(color: string) {
@@ -60,6 +61,9 @@ test('各頁、搜尋、詳情和變更提示的自動無障礙檢查', async ({
     'overview',
     'timeline',
     'projects',
+    'education',
+    'claims',
+    'versions',
     'skills',
     'evidence',
     'portfolio',
@@ -71,9 +75,19 @@ test('各頁、搜尋、詳情和變更提示的自動無障礙檢查', async ({
     await page.goto('/#' + name)
     await expect(page.locator('main.' + name + ' h1').first()).toBeVisible()
     await check(page, name)
+    if (name === 'skills') {
+      await page.getByRole('button', { name: '技能矩陣' }).click()
+      await check(page, 'matrix')
+    }
   }
   const toggle = page.getByRole('button', { name: /移除 EV11 · Documented the booking rules/ })
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('button', { name: '保存版本', exact: true }).click()
+  await check(page, 'save version')
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '任職與學歷', exact: true }).click()
+  await check(page, 'CV scope')
+  await page.getByRole('button', { name: '已選', exact: true }).click()
   await toggle.click()
   await expect(page.locator('.review-note')).toBeVisible()
   await check(page, 'omitted summary')
@@ -93,7 +107,7 @@ test('各頁、搜尋、詳情和變更提示的自動無障礙檢查', async ({
   await check(page, 'claim details')
   await page.keyboard.press('Escape')
   await page.goto('/#capture')
-  await page.locator('.entry-kinds').getByRole('button', { name: '求職方向' }).click()
+  await page.getByLabel('紀錄類型').selectOption('position')
   await page.locator('#entry-title').fill('Example Manager')
   await page.locator('#entry-summary').fill('Two\nlines')
   await expect(page.locator('#entry-summary')).toHaveAttribute('aria-invalid', 'true')

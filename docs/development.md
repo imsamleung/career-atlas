@@ -33,12 +33,23 @@ npm run benchmark
 | [selection.ts](../src/core/selection.ts)、[compose.ts](../src/shared/compose.ts) | 由已驗證的關聯產生選材資料。瀏覽器和 CLI 共用組稿邏輯和 Markdown 輸出 |
 | [snapshot.ts](../src/core/snapshot.ts)、[disclosure.ts](../src/core/disclosure.ts) | 私人前端讀取欄位、常見披露風險篩查、案例審批依據及可輸出的展示欄位 |
 | [cli.ts](../src/cli.ts)、[http.ts](../src/http.ts)、[server.ts](../src/server.ts) | 命令列、受限的本機操作和程序生命週期。瀏覽器無權選擇磁碟位置 |
-| [main.tsx](../dashboard/src/main.tsx)、[Workspace.tsx](../dashboard/src/Workspace.tsx) | 首次使用、示範、切頁、讀取、資料管理、匯入預覽、已保存版本和備份 |
-| [UsageGuide.tsx](../dashboard/src/UsageGuide.tsx)、[context.ts](../dashboard/src/context.ts) | 首次使用教學、頁面和紀錄類型提示、常見問題。與總覽共用下一步判斷，與求職方向表單共用原句可用條件 |
-| [Capture.tsx](../dashboard/src/Capture.tsx)、[Editing.tsx](../dashboard/src/Editing.tsx)、[Builder.tsx](../dashboard/src/Builder.tsx) | 新增、修訂、選材及交付 |
+| [main.tsx](../dashboard/src/main.tsx)、[Workspace.tsx](../dashboard/src/Workspace.tsx) | 首次使用、示範、切頁、讀取、資料管理、匯入預覽和備份 |
+| [UsageGuide.tsx](../dashboard/src/UsageGuide.tsx)、[context.ts](../dashboard/src/context.ts) | 首次使用教學、頁面和紀錄類型提示、常見問題。與首頁共用下一步判斷，與求職方向表單共用原句可用條件 |
+| [Capture.tsx](../dashboard/src/Capture.tsx)、[Editing.tsx](../dashboard/src/Editing.tsx) | 新增與預覽、欄位修訂及放棄變更確認 |
+| [Builder.tsx](../dashboard/src/Builder.tsx)、[Chooser.tsx](../dashboard/src/Chooser.tsx)、[choices.ts](../dashboard/src/choices.ts) | 依方向保存分頁內選材、分組排序、履歷範圍、交付及核對 |
+| [Versions.tsx](../dashboard/src/Versions.tsx)、[Paper.tsx](../dashboard/src/Paper.tsx)、[canonical.ts](../src/shared/canonical.ts) | 查閱及沿用既有版本、共用英文成稿。比較資料時忽略物件鍵次序，保留陣列次序 |
 | [main.swift](../scripts/macos/main.swift) | 選單列、工作區選擇、還原入口、內置 CLI 及本機服務啟停 |
 
 新增頁面、紀錄類型、選句規則或變更介面文字時，請同步核對網頁「使用說明」、[首次使用範例](../examples/first.atlas.json)和[桌面指南](../scripts/macos/Guide.txt)。[操作測試](../test/e2e/guide.spec.ts)涵蓋各頁、另開示範、返回焦點、選句及窄螢幕。[首次使用測試](../test/e2e/onboarding.spec.ts)會分別試行一併儲存和稍後補寫原句。
+
+### 編輯、組稿及版本的約束
+
+- `cvPositions` 在尚未建立方向時，從已有原句提供 `temporary` 選項，優先使用任期齊全且可用的任職。臨時鍵 `my-cv` 不寫入 `positions`。沒有可選原句時，檢查會回傳 `ok: null`。已保存方向一律以 `primary` 初始化，`extra` 和 `alternatives` 仍可手動加入。
+- 網頁輸出一律帶 `format: "cv"` 和 `scope: { includeJobs: string[], omitSchools: string[] }`。已選原句自動帶出任職，`includeJobs` 追加僅顯示標題和任期的任職。未略去的學歷照常核對證據及獎項。無效或重複的代號會拒絕。省略 `scope` 時保留 2.0 命令列的 `resume` 與 `cv` 規則。外部來源仍只接受 Atlas JSON v1。
+- `reconcile` 只讓未改動的分頁選材自動跟隨新預設。若已有自訂選材，遇到首個具名方向、預設改動或失效引用時，須保留仍可用的選材，提示確認後才可交付。工作區切換需先確認捨棄未保存內容，切勿移植到另一份工作區。
+- 任職按履歷順序顯示，同一任職內可移動整個項目，同一項目內可移動原句。調序、移除和關閉選單要保留合理的鍵盤焦點。`compose` 同時約束預覽、儲存及匯出。修訂對話框開啟時不能交付舊內容，包括直接列印。未保存表單與選材保留在分頁記憶體，瀏覽器離頁提示不能代替保存。
+- 保留的成稿是 `SavedEdition` v1，申請名稱使用現有 `title` 欄位。`fromEdition` 以原句代號及能唯一配對的任職和學歷重建選材，按最新資料組稿。原方向缺失或內容不同時要先提示，確認才替換分頁選材。無法可靠配對時仍可查看舊稿。不要將私人識別或覆核狀態加進 `Packet`。
+- [組稿及修訂測試](../test/cv.test.ts)、[分頁選材測試](../test/choices.test.ts) 和 [網頁流程](../test/e2e/cv.spec.ts) 覆蓋這些界線。變動共用模組時需同步核對 [macOS 封裝清單](../scripts/package-mac.ts)，封裝測試須從專案外的乾淨目錄執行。
 
 ### 交換規格和私人資料
 
@@ -103,7 +114,8 @@ echo "$OUT/Atlas-JSON-v1.zip"
 | `POST exchange/export`、`POST backup` | `stamp, confirmed: true` |
 | `POST records/preview`、`POST edit/preview` | `stamp, entry` |
 | `POST records/save`、`POST edit/save` | `stamp, entry, digest, confirmed: true` |
-| `POST export`、`POST versions/open` | 前者接受 `stamp, key, format, ids, output`，後者接受 `stamp, id` |
+| `POST export` | `stamp, key, format, ids, output` 及上述 `scope`。`output` 可用 `markdown`、`json`、`version`，僅 `version` 可選傳 `label`（單行，最多 100 字元） |
+| `POST versions/open` | `stamp, id` 取得當時保存的私人版本 |
 | `POST cases/review`、`POST cases/approval` | `stamp, id`。批准另需核對所得 `digest` 及 `confirmed: true`，撤回時摘要為 `null` |
 | `GET site/<id>` | 重新核對批准後匯出單一案例 |
 

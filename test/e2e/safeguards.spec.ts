@@ -5,8 +5,7 @@ import { withWorkspace, revise } from '../support.ts'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const field = (page: Page, name: string) => page.locator('#entry-' + name)
-const switchKind = (page: Page, name: string) =>
-  page.locator('.entry-kinds').getByRole('button', { name, exact: true }).click()
+const switchKind = (page: Page, name: string) => page.getByLabel('紀錄類型').selectOption(name)
 const editClaim = (page: Page, id: string) =>
   page.getByRole('button', { name: new RegExp('^移除 ' + id + ' · ') })
 
@@ -32,17 +31,12 @@ test('履歷列印只交付中性文件標題，取消或發生錯誤後還原�
   await observeOutput(page)
   await page.goto('/#builder')
   const print = button(page, '列印 / PDF')
-  const title = '履歷編輯器 · Career Atlas'
+  const title = '我的 CV · Career Atlas'
   await expect(page).toHaveTitle(title)
-  for (const [format, name] of [
-    ['精簡 résumé', 'Resume'],
-    ['完整 CV', 'CV'],
-  ]) {
-    await button(page, format).click()
-    await print.click()
-    await expect(page.locator('html')).toHaveAttribute('data-print-title', name)
-    await expect(page).toHaveTitle(title)
-  }
+  await expect(page.getByRole('button', { name: /精簡|完整 CV/ })).toHaveCount(0)
+  await print.click()
+  await expect(page.locator('html')).toHaveAttribute('data-print-title', 'CV')
+  await expect(page).toHaveTitle(title)
   await expect(print).toHaveAccessibleDescription(/頁首.*頁尾/)
   await page.evaluate(() => {
     window.print = () => {
@@ -133,7 +127,7 @@ test('列印回應較慢時切換方向，不會把另一份履歷交給列印�
   await expect(page.locator('html')).toHaveAttribute('data-printed', /Wrote acceptance criteria/)
 })
 
-test('同名方向、總覽原句入口及重新載入的預設和自訂選句', async ({ page }) => {
+test('同名方向、首頁編輯入口及重新載入的預設和自訂選句', async ({ page, isMobile }) => {
   await withWorkspace(async (url, store) => {
     revise(store, (d) => {
       d.positions.find((p) => p.id === 'editor')!.title = 'system analyst'
@@ -144,9 +138,12 @@ test('同名方向、總覽原句入口及重新載入的預設和自訂選句',
       })
     }
     await page.goto(url)
-    await expect(page.locator('.positions')).toContainText('system analyst · editor')
-    await expect(page.locator('.positions')).toContainText('system analyst · system-analyst')
-    await page.locator('.stat').filter({ hasText: '履歷原句' }).click()
+    await expect(page.locator('.direction-grid')).toContainText('system analyst · editor')
+    await expect(page.locator('.direction-grid')).toContainText('system analyst · system-analyst')
+    if (isMobile) await expect(button(page, '預覽履歷')).toBeVisible()
+    else await expect(button(page, '預覽履歷')).toBeHidden()
+    await button(page, '編輯 CV').click()
+    await button(page, '全部原句').click()
     await expect(page.locator('.choice-toggle')).toHaveCount(29)
     await expect(page.locator('option:checked').first()).toHaveText('system analyst · system-analyst')
     changeTarget('EV1')
@@ -185,12 +182,14 @@ test('小螢幕在選句頁可讀到覆核及已省略簡介，警告不會阻�
     await expect(page.locator('.paper')).not.toContainText(/已省略簡介|待本人覆核|Professional Summary/)
     await button(page, '選句').click()
     await button(page, '還原預設').click()
+    await button(page, '確認還原').click()
   }
 })
 
 test('暫存欄位、技能和多行私人分工，返回時不沿用舊確認，也不跨庫保留', async ({ page, isMobile }) => {
   await page.goto('/#capture')
-  await switchKind(page, '工作項目')
+  await switchKind(page, 'project')
+  await page.locator('.advanced-fields summary').click()
   await field(page, 'code').fill('qm')
   await field(page, 'title').fill('Internal reading groups')
   await field(page, 'anonymous').fill('Quarterly Meetings')
@@ -205,17 +204,24 @@ test('暫存欄位、技能和多行私人分工，返回時不沿用舊確認�
   await expect(field(page, 'sentence')).toHaveAccessibleDescription(/量度值/)
   await field(page, 'sentence').fill('Hosted sessions for new readers.')
   await button(page, 'Writing').click()
-  await switchKind(page, '技能')
+  await switchKind(page, 'skill')
   await field(page, 'title').fill('Planning')
-  await switchKind(page, '工作項目')
+  await switchKind(page, 'project')
   await expect(field(page, 'contribution')).toHaveValue(note)
   await expect(button(page, 'Writing')).toHaveAttribute('aria-pressed', 'true')
   await button(page, '預覽變更').click()
   await expect(page.locator('.change-review')).toContainText('Chaired the Thursday sessions.')
   await page.locator('.change-review input').check()
   if (isMobile) await button(page, '開啟選單').click()
-  await page.getByRole('navigation', { name: '主選單' }).getByRole('button', { name: '技能矩陣' }).click()
+  await page.getByRole('navigation', { name: '主選單' }).getByRole('button', { name: '工作經歷' }).click()
+  await page
+    .getByRole('navigation', { name: '工作經歷' })
+    .getByRole('button', { name: '技能', exact: true })
+    .click()
+  await button(page, '技能矩陣').click()
   await expect(page.locator('.matrix')).toBeVisible()
+  await page.goBack()
+  await expect(page.locator('main.timeline')).toBeVisible()
   await page.goBack()
   await expect(field(page, 'title')).toHaveValue('Internal reading groups')
   await expect(page.locator('.change-review')).toHaveCount(0)
@@ -226,15 +232,30 @@ test('暫存欄位、技能和多行私人分工，返回時不沿用舊確認�
   await button(page, '清除草稿').click()
   await button(page, '確認清除').click()
   await expect(field(page, 'title')).toHaveValue('')
-  await switchKind(page, '技能')
+  await switchKind(page, 'skill')
   await expect(field(page, 'title')).toHaveValue('Planning')
   await page.route('**/api/data', async (route) => {
     const response = await route.fetch()
     await route.fulfill({ json: { ...(await response.json()), workspaceId: 'different-workspace' } })
   })
+  const messages: string[] = []
+  page.once('dialog', async (dialog) => {
+    messages.push(dialog.message())
+    await dialog.dismiss()
+  })
+  await button(page, '重新讀取資料').click()
+  await expect(page.getByRole('alert')).toContainText('先回到原工作區')
+  expect(messages[0]).toContain('捨棄草稿')
+  await expect(field(page, 'title')).toHaveValue('Planning')
+  page.once('dialog', async (dialog) => {
+    messages.push(dialog.message())
+    await dialog.accept()
+  })
   await button(page, '重新讀取資料').click()
   await expect(field(page, 'employer')).toBeVisible()
-  await switchKind(page, '技能')
+  expect(messages).toHaveLength(2)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await switchKind(page, 'skill')
   await expect(field(page, 'title')).toHaveValue('')
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0)
 })
@@ -243,6 +264,7 @@ test('放大後反向回到矩陣欄名，固定工具列不會遮住焦點', as
   // Approximate the visible area of a 1280px Chrome window at 400% zoom.
   await page.setViewportSize({ width: 320, height: 322 })
   await page.goto('/#skills')
+  await button(page, '技能矩陣').click()
   const project = page.locator('.matrix thead button').last()
   const first = page.locator('.matrix tbody button').first()
   const visible = () =>
@@ -283,6 +305,7 @@ test('放大後反向回到矩陣欄名，固定工具列不會遮住焦點', as
 test('技能矩陣的鍵盤焦點不被固定欄蓋住，關閉詳情和搜尋後回到操作位置', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 730 })
   await page.goto('/#skills')
+  await button(page, '技能矩陣').click()
   const open = button(page, '搜尋全部紀錄')
   await open.focus()
   await page.keyboard.press('Enter')
@@ -388,6 +411,6 @@ test('晉升必須明確指定原職結束月份並在預覽確認後才寫入',
     })
     await button(page, '繼續新增').click()
     await expect(field(page, 'title')).toHaveValue('')
-    await expect(page.locator('.entry-kinds [data-dirty="true"]')).toHaveCount(0)
+    await expect(page.locator('.entry-kinds option').filter({ hasText: ' · 草稿' })).toHaveCount(0)
   })
 })

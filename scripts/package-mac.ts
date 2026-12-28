@@ -91,6 +91,7 @@ function assemble() {
     'core/selection',
     'core/snapshot',
     'core/validation',
+    'shared/canonical',
     'shared/compose',
     'shared/entry',
     'shared/model',

@@ -1,27 +1,28 @@
+import { useState } from 'react'
 import {
   ArrowUpRight,
-  BookOpenCheck,
-  BriefcaseBusiness,
+  ArrowRight,
   CalendarDays,
-  ChevronRight,
   FilePenLine,
+  FileText,
   Layers3,
-  Quote,
-  Workflow,
+  Plus,
+  ShieldCheck,
 } from 'lucide-react'
-import { months, type Job } from '../../src/shared/model.ts'
+import { cvPositions, months, type Job } from '../../src/shared/model.ts'
 import {
   compactTitle,
   companyIndex,
   exampleSentence,
-  nextResumeStep,
+  includes,
+  pendingTotal,
   roleTitle,
   useAtlas,
-  type Page,
 } from './context.ts'
-import { Action, Badge, Code, DetailLink, Heading, ClaimRows } from './ui.tsx'
+import { Action, Badge, Code, DetailLink, Empty, Heading, ClaimRows, Select, TextSearch } from './ui.tsx'
 import { NextStep } from './Capture.tsx'
-import { ProjectTable } from './Catalog.tsx'
+import { VersionList } from './Versions.tsx'
+import { changed, selectedGroups } from './choices.ts'
 
 const monthIndex = (value: string) => {
   const [year, month] = value.split('-').map(Number)
@@ -49,7 +50,8 @@ function ranges(jobs: Job[]) {
 
 export function TimelineChart({ expanded = false }: { expanded?: boolean }) {
   const { data, go, inspect } = useAtlas()
-  const { years, style } = ranges(data.jobs)
+  const jobs = expanded ? data.jobs : data.jobs.slice(0, 4)
+  const { years, style } = ranges(jobs)
   const axis = (limit: number) => {
     const interval = Math.ceil(years.length / limit)
     return years.map((year, i) => <span key={year}>{i % interval === 0 ? year : ''}</span>)
@@ -72,7 +74,7 @@ export function TimelineChart({ expanded = false }: { expanded?: boolean }) {
           <div>{axis(8)}</div>
           <div>{axis(4)}</div>
         </div>
-        {data.jobs.map((job) => {
+        {jobs.map((job) => {
           const range = style(job)
           const hue = companyIndex(data, job.employerId) % 4
           return (
@@ -107,189 +109,263 @@ export function TimelineChart({ expanded = false }: { expanded?: boolean }) {
     </section>
   )
 }
+function Tasks() {
+  const { data, go } = useAtlas()
+  const checks = data.health.filter((h) => h.ok === false)
+  const total = pendingTotal(data)
+  return (
+    <section className="panel home-tasks">
+      <div className="panel-head">
+        <h2>待處理</h2>
+        <ShieldCheck size={19} />
+      </div>
+      <div className="inner-links">
+        <DetailLink
+          name="待本人覆核的紀錄"
+          sub={total ? '核對個人檔及經歷' : '目前沒有待覆核紀錄'}
+          tag={<Badge tone={total ? 'amber' : 'green'}>{total}</Badge>}
+          onClick={() => go('quality')}
+        />
+        <DetailLink
+          name="資料檢查"
+          sub={checks.length ? checks[0].name : data.decisions.length ? '有未決事項' : '查看檢查結果'}
+          tag={
+            <Badge tone={checks.length || data.decisions.length ? 'amber' : 'green'}>
+              {checks.length
+                ? checks.length + ' 項需處理'
+                : data.decisions.length
+                  ? data.decisions.length + ' 項待辦'
+                  : '正常'}
+            </Badge>
+          }
+          onClick={() => go('quality')}
+        />
+      </div>
+    </section>
+  )
+}
 export function Overview() {
-  const { data, go, builder, inspect, capture } = useAtlas()
-  const stats = [
-    { label: '工作項目', value: data.projects.length, icon: BriefcaseBusiness, page: 'projects' },
-    { label: '技能與工具', value: data.skills.length, icon: Workflow, page: 'skills' },
-    { label: '履歷原句', value: data.claims.length, icon: Quote, page: 'builder' },
-    { label: '成果與證據', value: data.evidence.length, icon: BookOpenCheck, page: 'evidence' },
-  ] as const
-  const jobs = data.jobs
-  const newest = jobs.find((j) => j.ongoing)
-  if (!jobs.length)
-    return (
-      <>
-        <Heading title="職涯總覽" description="從一段任職開始，逐步整理你的經歷。" />
-        <NextStep />
-        <div className="overview-bottom">
-          <section className="panel">
-            <div className="panel-head">
-              <h2>稍後可補充的資料</h2>
-            </div>
-            <div className="inner-links">
-              <DetailLink
-                name={data.skills.length ? '查閱技能' : '新增技能'}
-                sub={data.skills.length ? data.skills.length + ' 項技能' : '工作所用的方法、工具或專業能力'}
-                onClick={() => (data.skills.length ? go('skills') : capture('skill'))}
-              />
-              {data.education.map((e, i) => (
-                <div key={i} className="education-item">
-                  <strong>{e.school}</strong>
-                  <small>{e.qualification}</small>
-                </div>
-              ))}
-              <DetailLink
-                name="新增學歷"
-                sub="院校、修讀期間及取得的學位或資格"
-                onClick={() => capture('education')}
-              />
-            </div>
-          </section>
-          <section className="panel">
-            <div className="panel-head">
-              <h2>如何寫一條履歷原句</h2>
-            </div>
-            <div className="starter-example">
-              <p>先寫本人採取的行動，再交代對象和結果。只加入可以證實的數字。</p>
-              <blockquote lang="en">{exampleSentence}</blockquote>
-              <small>寫法示例，沒有加入你的工作區。</small>
-            </div>
-          </section>
-        </div>
-      </>
-    )
+  const { data, choice, go, builder, capture, stale } = useAtlas()
+  const p = cvPositions(data).find((p) => p.key === choice.key)
+  const jobs = selectedGroups(data, choice).length
   return (
     <>
       <Heading
-        title="職涯總覽"
-        description={newest ? newest.title + ' · ' + newest.company : '工作經歷與履歷取材'}
+        title={p ? '我的工作區' : '開始整理工作經歷'}
+        description={p ? undefined : '寫下你做過的工作，一段任職和一句英文就能開始。'}
       >
-        {data.positions.length > 0 && (
-          <button className="btn primary" onClick={() => builder()}>
-            <FilePenLine size={16} />
-            建立履歷
+        {p && (
+          <button className="btn" onClick={() => capture('job')}>
+            <Plus size={16} />
+            新增任職
           </button>
         )}
       </Heading>
-      {!data.positions.length && <NextStep />}
-      <div className="stats panel">
-        {stats.map(({ label, value, icon: Icon, page }, i) => (
-          <button
-            className="stat"
-            key={label}
-            onClick={() => {
-              if (page !== 'builder') go(page as Page)
-              else if (data.positions.length) builder(undefined, true)
-              else capture(nextResumeStep(data))
-            }}
-          >
-            <span className={'stat-icon shade-' + i}>
-              <Icon size={21} />
-            </span>
-            <span>
-              <small>{label}</small>
-              <strong>{value}</strong>
-            </span>
-            <ArrowUpRight className="stat-arrow" size={15} />
-          </button>
-        ))}
-      </div>
-      {!!data.jobs.length && (
-        <div className="overview-grid">
-          <TimelineChart />
-          <section className="panel positions-panel">
-            <div className="panel-head">
-              <h2>{data.positions.length ? '求職方向' : '履歷原句'}</h2>
-              {data.positions.length ? (
-                <span className="muted">首選句數</span>
-              ) : (
-                <Action onClick={() => capture('claim')}>新增原句</Action>
-              )}
-            </div>
-            <div className="positions">
-              {!data.positions.length &&
-                (data.claims.length ? (
-                  <ClaimRows items={data.claims.slice(0, 4)} />
-                ) : (
-                  <p className="starter-example">記錄一件由你完成的工作，標明所屬任職或項目。</p>
-                ))}
-              {data.positions.map((p, i) => {
-                return (
-                  <button key={p.key} onClick={() => builder(p.key)} title={compactTitle(p, data.positions)}>
-                    <span className={'mini-icon shade-' + (i % 4)}>
-                      <FilePenLine size={16} />
-                    </span>
-                    <strong>{compactTitle(p, data.positions)}</strong>
-                    <span className="position-count">{p.primary.length}</span>
-                    <ChevronRight size={15} />
+      {!p ? (
+        <>
+          <NextStep />
+          <div className="home-grid">
+            <section className="panel example-card">
+              <h2>第一句可以怎樣寫？</h2>
+              <p>先寫你採取的行動，再交代對象和成果。只加入能查證的數字。</p>
+              <blockquote lang="en">{exampleSentence}</blockquote>
+              <small>寫法示例，沒有加入你的工作區。</small>
+            </section>
+            {data.jobs.length ? (
+              <TimelineChart />
+            ) : (
+              <section className="panel">
+                <div className="panel-head">
+                  <h2>已有資料？</h2>
+                </div>
+                <div className="inner-links">
+                  <DetailLink
+                    name="從檔案匯入"
+                    sub="選擇 Atlas JSON v1，先核對再加入。"
+                    onClick={() => go('settings')}
+                  />
+                  <DetailLink
+                    name={data.schools.length ? '查看學歷' : '新增學歷'}
+                    sub="記下院校和取得的資格"
+                    onClick={() => (data.schools.length ? go('education') : capture('education'))}
+                  />
+                </div>
+              </section>
+            )}
+          </div>
+          {(pendingTotal(data) > 0 ||
+            data.decisions.length > 0 ||
+            data.health.some((h) => h.ok === false)) && <Tasks />}
+        </>
+      ) : (
+        <>
+          <div className="home-grid home-lead">
+            <section className="cv-card">
+              <div className="cv-card-copy">
+                <span className="cv-eyebrow">
+                  <FileText size={16} />
+                  {data.positions.length ? '我的 CV' : '第一份英文履歷'}
+                </span>
+                <h2>{compactTitle(p, data.positions)}</h2>
+                <p>
+                  {jobs} 段任職 · 已選 {choice.ids.length} 句 ·{' '}
+                  {stale || choice.review
+                    ? '請核對選材'
+                    : choice.saved
+                      ? '已保存版本'
+                      : changed(choice)
+                        ? '本分頁草稿'
+                        : '預設選句'}
+                </p>
+                <div className="action-row">
+                  <button className="btn primary" onClick={() => builder()}>
+                    <FilePenLine size={16} />
+                    {changed(choice) ? '繼續編輯' : '編輯 CV'}
                   </button>
-                )
-              })}
-            </div>
-          </section>
-        </div>
-      )}
-      {!!data.projects.length && (
-        <section className="panel">
-          <div className="panel-head">
-            <h2>
-              工作項目 <span className="count">{data.projects.length}</span>
-            </h2>
-            <Action onClick={() => go('projects')}>所有項目</Action>
+                  <button className="btn preview-cv" onClick={() => builder(undefined, true)}>
+                    預覽履歷 <ArrowRight size={15} />
+                  </button>
+                </div>
+              </div>
+              <div className="cv-visual" aria-hidden="true">
+                <div className="mini-page">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                </div>
+              </div>
+            </section>
+            <Tasks />
           </div>
-          <ProjectTable />
-        </section>
-      )}
-      <div className="overview-bottom">
-        <section className="panel">
-          <div className="panel-head">
-            <h2>學歷與學業項目</h2>
-            <Action onClick={() => capture('education')}>新增學歷</Action>
+          <div className="home-grid">
+            <TimelineChart />
+            <section className="panel version-list">
+              <div className="panel-head">
+                <h2>最近版本</h2>
+                <Action onClick={() => go('versions')}>所有版本</Action>
+              </div>
+              <VersionList limit={3} />
+            </section>
           </div>
-          {!data.education.length && (
-            <p className="starter-example">可補充院校、學位及取得的資格。未填寫時，履歷會略過學歷欄。</p>
-          )}
-          {data.education.map((e, i) => (
-            <div className="education-item" key={i}>
-              <strong>{e.school}</strong>
-              <small>{[e.qualification, e.period].filter(Boolean).join(' · ')}</small>
-            </div>
-          ))}
-          <div className="tags education-links">
-            {data.academics.map((a) => (
-              <button key={a.id} onClick={() => inspect('notes', a.id)}>
-                {a.title}
-                <ArrowUpRight size={13} />
+          <section className="panel direction-list">
+            <div className="panel-head">
+              <h2>求職方向</h2>
+              <button className="text-action" onClick={() => capture('position', choice.ids)}>
+                <Plus size={15} />
+                另存目前選句
               </button>
-            ))}
-          </div>
-        </section>
-        <section className="panel">
-          <div className="panel-head">
-            <h2>待處理</h2>
-            <Action onClick={() => go('quality')}>資料檢查</Action>
-          </div>
-          <div className="inner-links">
-            <DetailLink
-              name="待本人覆核的紀錄"
-              sub="分開處理事實、證據與披露權限"
-              tag={<Badge tone="amber">{data.pending.length}</Badge>}
-              onClick={() => go('quality')}
-            />
-            <DetailLink
-              name="待審或暫停匯出的網站案例"
-              sub="核對來源版本及披露權限"
-              tag={<Badge>{data.sites.filter((p) => !p.ready).length}</Badge>}
-              onClick={() => go('portfolio')}
-            />
-          </div>
-        </section>
-      </div>
+            </div>
+            {data.positions.length ? (
+              <div className="direction-grid">
+                {data.positions.map((pos) => (
+                  <button key={pos.key} onClick={() => builder(pos.key)}>
+                    <strong>{compactTitle(pos, data.positions)}</strong>
+                    <span>{pos.primary.length} 句預選</span>
+                    <ArrowUpRight size={14} />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p>想重用同一組選句時，可以按目標職位另存方向。</p>
+            )}
+          </section>
+        </>
+      )}
     </>
   )
 }
 
+export function Education() {
+  const { data, capture, inspect } = useAtlas()
+  return (
+    <>
+      <Heading title="學歷" description="選擇院校可修改課程、日期與成績。學業項目及獎項會保留。">
+        <button className="btn primary" onClick={() => capture('education')}>
+          <Plus size={16} />
+          新增學歷
+        </button>
+      </Heading>
+      <section className="panel education-list">
+        <div className="inner-links">
+          {data.schools.map(({ id, row: e }) => (
+            <DetailLink
+              key={id}
+              name={e.school}
+              sub={[e.qualification, e.period].filter(Boolean).join(' · ')}
+              onClick={() => inspect('notes', id)}
+            />
+          ))}
+          {!data.schools.length && <Empty>尚未填寫學歷，CV 會略過此部分。</Empty>}
+        </div>
+        {!!data.academics.length && (
+          <>
+            <div className="panel-head">
+              <h2>學業項目</h2>
+            </div>
+            <div className="inner-links">
+              {data.academics.map((a) => (
+                <DetailLink key={a.id} name={a.title} onClick={() => inspect('notes', a.id)} />
+              ))}
+            </div>
+          </>
+        )}
+      </section>
+    </>
+  )
+}
+
+export function Claims() {
+  const { data, capture } = useAtlas()
+  const [query, search] = useState('')
+  const [role, filter] = useState('')
+  const rows = data.claims.filter(
+    (c) => (!role || c.roleId === role) && includes(query, c.text, c.title, c.id, ...c.skills),
+  )
+  return (
+    <>
+      <Heading title="履歷原句" description="按任職查看寫過的成果。選擇原句可修改、追溯來源或用於 CV。">
+        <button className="btn primary" onClick={() => capture('claim')}>
+          <Plus size={16} />
+          新增原句
+        </button>
+      </Heading>
+      <section className="panel claim-library">
+        <div className="filters">
+          <TextSearch label="搜尋原句或技能" value={query} onChange={search} />
+          <Select
+            label="篩選任職"
+            options={[
+              ['', '全部任職'],
+              ...data.jobs.map((j) => [j.id, j.title + ' · ' + j.company] as [string, string]),
+            ]}
+            value={role}
+            onChange={filter}
+          />
+        </div>
+        {!rows.length && (
+          <Empty>{query || role ? '找不到符合條件的原句' : '先寫一句可直接用在 CV 的英文成果。'}</Empty>
+        )}
+        {data.jobs.map((j) => {
+          const items = rows.filter((c) => c.roleId === j.id)
+          return items.length ? (
+            <section key={j.id}>
+              <h2>
+                {roleTitle(j)} · {j.company}
+              </h2>
+              <ClaimRows items={items} />
+            </section>
+          ) : null
+        })}
+      </section>
+    </>
+  )
+}
 export function Timeline() {
   const { data, inspect, capture } = useAtlas()
   return (

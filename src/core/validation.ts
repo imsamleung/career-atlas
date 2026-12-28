@@ -117,7 +117,7 @@ function validatePosition(db: Library, d: Entity<'positions'>) {
   ensure(distinct(all) && all.every((id) => db.claims.has(id)), d.id + ' 原句重複或不存在')
   ensure(
     !!d.summary === !!d.summary_ids.length && d.summary_ids.every((id) => d.primary.includes(id)),
-    d.id + ' 英文簡介須有首選原句支持',
+    d.id + ' 英文簡介須有預選原句支持',
   )
   if (d.summary) db.safe(d.summary, d.id)
   const allowed = new Set<string>()

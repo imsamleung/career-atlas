@@ -7,25 +7,30 @@ import {
   engagementSuffix,
   type Reference,
   type ResumeData,
+  type School,
 } from '../shared/model.ts'
 
 export function reference({ id, title, status, gaps }: Reference): Reference {
   return { id, title, status, gaps }
 }
 
+function requirements(doc: Pick<Profile, 'status' | 'gaps'> & { id?: string }) {
+  const warnings = new Set<string>(),
+    blockers = new Set<string>()
+  const review = (item: typeof doc) => {
+    if (item.status === 'draft' || item.gaps.length) blockers.add((item.id ?? '個人檔') + ' 資料尚未確定')
+    if (item.status === 'needs-confirmation') warnings.add((item.id ?? '個人檔') + ' 待本人覆核')
+  }
+  review(doc)
+  return { review, blockers, result: () => ({ warnings: [...warnings], blockers: [...blockers] }) }
+}
+
 // The application data set is reusable by the CLI and the private browser. Only
 // compose() creates the narrower packet that is suitable for a job application.
 export function resumeData(db: Library): ResumeData {
   const profile = db.data.profile
-  const warnings = new Set<string>(),
-    blockers = new Set<string>()
-  const review = (doc: Pick<Profile, 'status' | 'gaps'> & { id?: string }) => {
-    if (doc.status === 'draft' || doc.gaps.length) blockers.add((doc.id ?? '個人檔') + ' 資料尚未確定')
-    if (doc.status === 'needs-confirmation') warnings.add((doc.id ?? '個人檔') + ' 待本人覆核')
-  }
-  review(profile)
-  const education = [...db.data.education].sort(byRecent).map((school) => {
-    review(school)
+  const schools: School[] = [...db.data.education].sort(byRecent).map((school) => {
+    const { review, blockers, result } = requirements(school)
     const awards = school.cv_award_ids.map((id) => {
       const award = db.data.evidence.find((d) => d.id === id)!
       const project = db.data.academics.find((p) => p.id === award.subject_id)!
@@ -40,20 +45,29 @@ export function resumeData(db: Library): ResumeData {
     })
     const { start_date: start, end_date: end } = school
     return {
-      school: school.title,
-      qualification: school.qualification,
-      period:
-        start && end
-          ? period({ start, end, ongoing: false })
-          : end
-            ? shortDate(end)
-            : start
-              ? 'Started ' + shortDate(start)
-              : null,
-      results: [school.classification, school.cgpa ? 'CGPA ' + school.cgpa.replaceAll(' ', '') : null].filter(
-        (v): v is string => !!v,
-      ),
-      awards,
+      ...reference(school),
+      start,
+      end,
+      classification: school.classification ?? null,
+      cgpa: school.cgpa ?? null,
+      ...result(),
+      row: {
+        school: school.title,
+        qualification: school.qualification,
+        period:
+          start && end
+            ? period({ start, end, ongoing: false })
+            : end
+              ? shortDate(end)
+              : start
+                ? 'Started ' + shortDate(start)
+                : null,
+        results: [
+          school.classification,
+          school.cgpa ? 'CGPA ' + school.cgpa.replaceAll(' ', '') : null,
+        ].filter((v): v is string => !!v),
+        awards,
+      },
     }
   })
   return {
@@ -126,8 +140,7 @@ export function resumeData(db: Library): ResumeData {
       supports: p.summary_ids,
       gaps: p.gaps,
     })),
-    education,
-    warnings: [...warnings],
-    blockers: [...blockers],
+    schools,
+    ...requirements(profile).result(),
   }
 }

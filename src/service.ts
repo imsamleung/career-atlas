@@ -5,10 +5,10 @@ import { caseProof, invalidApprovals } from './core/disclosure.ts'
 import { prepareEdit } from './core/edit.ts'
 import { prepare } from './core/intake.ts'
 import { Library } from './core/library.ts'
-import { ensure, envelope } from './core/schema.ts'
+import { ensure, envelope, line } from './core/schema.ts'
 import { resumeData } from './core/selection.ts'
 import { compose, markdown } from './shared/compose.ts'
-import type { Format, SavedEdition } from './shared/model.ts'
+import { cvPositions, type CvScope, type Format, type SavedEdition } from './shared/model.ts'
 import { ready, type State, type Workspace } from './storage/workspace.ts'
 
 export function checkStamp(state: State, stamp: string) {
@@ -74,14 +74,24 @@ export function versionFile(version: SavedEdition) {
     text: JSON.stringify({ format: 'career-atlas-edition', version: 1, edition: version }, null, 2) + '\n',
   }
 }
-export function saveVersion(store: Workspace, stamp: string, key: string, format: Format, ids?: string[]) {
+export function saveVersion(
+  store: Workspace,
+  stamp: string,
+  key: string,
+  format: Format,
+  ids?: string[],
+  scope?: CvScope,
+  label?: string,
+) {
   const id = store.change(stamp, (state) => {
     const db = ready(state)
-    const result = compose(resumeData(db), format, key, ids)
+    const data = resumeData(db)
+    const result = compose(data, format, key, ids, scope)
+    if (label !== undefined) ensure(line.max(100).safeParse(label).success, '請核對版本名稱。')
     const version: SavedEdition = {
       engine: atlasVersion,
       id: randomUUID(),
-      title: db.positions.get(key)!.title,
+      title: label ?? cvPositions(data).find((p) => p.key === key)!.title,
       key,
       format,
       created: new Date().toISOString(),
@@ -102,13 +112,15 @@ export function application(
     key: string
     ids: string[]
     stamp: string
+    scope?: CvScope
+    label?: string
   },
 ) {
-  const { output, key, format, ids, stamp } = input
-  if (output === 'version') return saveVersion(store, stamp, key, format, ids)
+  const { output, key, format, ids, stamp, scope, label } = input
+  if (output === 'version') return saveVersion(store, stamp, key, format, ids, scope, label)
   const state = store.read()
   checkStamp(state, stamp)
-  const { packet } = compose(resumeData(ready(state)), format, key, ids)
+  const { packet } = compose(resumeData(ready(state)), format, key, ids, scope)
   return {
     filename: key + '-' + format + (output === 'json' ? '.json' : '.md'),
     text: output === 'json' ? JSON.stringify(packet, null, 2) + '\n' : markdown(packet),

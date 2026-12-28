@@ -24,7 +24,7 @@ async function save(page: Page) {
   await button(page, '儲存紀錄').click()
   await expect(page.locator('.saved-entry')).toContainText('已儲存至目前的工作區')
 }
-test('從空白庫建立首段任職與首個方向，匯出精簡履歷並重開', async ({ page, isMobile }) => {
+test('從空白庫建立首段任職就能預覽 CV，再為選句命名、匯出及重開', async ({ page, isMobile }) => {
   await withWorkspace(async (url, store) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.name))
@@ -35,9 +35,11 @@ test('從空白庫建立首段任職與首個方向，匯出精簡履歷並重�
     await expect(page.getByRole('heading', { name: '準備第一份履歷' })).toBeVisible()
     await page.goto(url + '/#quality')
     await expect(page.getByText('3 / 3 通過 · 1 未檢查')).toBeVisible()
-    await expect(page.locator('.check-list')).toContainText('尚未建立方向')
+    await expect(page.locator('.check-list')).toContainText('尚未有可用原句')
     await page.goto(url + '/#overview')
     await page.locator('.start-panel button').click()
+    await page.evaluate(() => document.fonts.ready)
+    await expect(button(page, '預覽變更')).toBeInViewport({ ratio: 1 })
     await field(page, 'employer').fill('Town Gallery')
     await field(page, 'title').fill('Arts Coordinator')
     await field(page, 'start').fill('2023-06')
@@ -45,13 +47,20 @@ test('從空白庫建立首段任職與首個方向，匯出精簡履歷並重�
     await field(page, 'sentence').fill('Planned a programme of community workshops.')
     await button(page, '預覽變更').click()
     await expect(page.locator('.change-review')).toContainText('Town Gallery')
+    await expect(page.getByRole('heading', { name: '核對變更' })).toBeFocused()
     expect(ready(store.read()).jobs).toHaveLength(0)
     await button(page, '返回編輯').click()
     await save(page)
-    await button(page, '建立求職方向').click()
+    await expect(page.getByRole('heading', { name: '已儲存任職' })).toBeFocused()
+    await button(page, '預覽履歷').click()
+    await expect(page.locator('.paper')).toBeVisible()
+    await expect(page.locator('.paper')).toContainText('Planned a programme of community workshops.')
+    await expect(button(page, '保存版本')).toBeEnabled()
+    expect(ready(store.read()).data.positions).toHaveLength(0)
+    await button(page, '為選句命名或加入簡介').click()
     await expect(page.getByLabel('AC1 用途')).toHaveValue('primary')
-    await page.locator('.entry-kinds').getByRole('button', { name: '技能', exact: true }).click()
-    await page.locator('.entry-kinds').getByRole('button', { name: '求職方向', exact: true }).click()
+    await page.getByLabel('紀錄類型').selectOption('skill')
+    await page.getByLabel('紀錄類型').selectOption('position')
     await expect(page.getByLabel('AC1 用途')).toHaveValue('primary')
     await field(page, 'title').fill('Arts Manager')
     await expect(page.getByLabel('AC1 用途')).toHaveValue('primary')
@@ -63,7 +72,7 @@ test('從空白庫建立首段任職與首個方向，匯出精簡履歷並重�
     await expect(paper).toContainText('Town Gallery')
     await expect(paper).not.toContainText(/Skills|Languages|Education|AC1/)
     await button(page, '匯出').click()
-    await expect(button(page, '保存私人版本')).toBeEnabled()
+    await expect(button(page, '保存版本')).toBeEnabled()
     const download = page.waitForEvent('download')
     await button(page, '英文履歷 · Markdown').click()
     const file = await download
@@ -77,7 +86,7 @@ test('從空白庫建立首段任職與首個方向，匯出精簡履歷並重�
   }, null)
 })
 
-test('跳過首句後，說明引導補上原句和方向，查閱期間保留草稿與核對畫面', async ({ page, isMobile }) => {
+test('跳過首句後，說明引導補上原句即可預覽，查閱期間保留草稿與核對畫面', async ({ page, isMobile }) => {
   await withOwner(async (url) => {
     const guide = page.getByRole('dialog', { name: '使用說明' })
     async function follow(step: string) {
@@ -115,12 +124,9 @@ test('跳過首句後，說明引導補上原句和方向，查閱期間保留�
     await expect(page.locator('.saved-entry')).toBeVisible()
 
     await page.goto(url + '/#overview')
-    await follow('新增求職方向')
-    await field(page, 'title').fill('Community Outreach')
-    await page.getByLabel('OC1 用途').selectOption('primary')
-    await save(page)
-    await button(page, '預覽履歷').click()
-    if (isMobile) await button(page, '預覽').click()
+    await button(page, isMobile ? '預覽履歷' : '編輯 CV').click()
+    await expect(page.getByLabel('英文履歷預覽')).toBeVisible()
+    if (isMobile) await expect(button(page, '預覽')).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByLabel('英文履歷預覽')).toContainText(text)
   })
 })
@@ -167,10 +173,13 @@ test('由任職依次加入技能、同名項目、原句、學歷、佐證和�
   isMobile,
 }) => {
   await withOwner(async (url, store) => {
-    const kind = (title: string) =>
-      page.locator('.entry-kinds').getByRole('button', { name: title, exact: true }).click()
+    const kind = (title: string) => page.getByLabel('紀錄類型').selectOption({ label: title })
     const fill = async (values: Record<string, string>) => {
-      for (const [key, value] of Object.entries(values)) await field(page, key).fill(value)
+      for (const [key, value] of Object.entries(values)) {
+        if (await field(page, key).isHidden())
+          await page.locator('.advanced-fields:not([open]) summary').click()
+        await field(page, key).fill(value)
+      }
     }
     await page.goto(url + '/#capture')
     await fill({
@@ -231,7 +240,7 @@ test('由任職依次加入技能、同名項目、原句、學歷、佐證和�
       summary: 'Arts coordinator with workshop facilitation experience.',
     })
     await page.getByLabel('WK1 用途').selectOption('primary')
-    await page.getByLabel('WK2 用途').selectOption('extra')
+    await page.getByLabel('WK2 用途').selectOption('alternative')
     await save(page)
     await button(page, '預覽履歷').click()
     if (isMobile) await button(page, '預覽').click()
@@ -239,6 +248,7 @@ test('由任職依次加入技能、同名項目、原句、學歷、佐證和�
     await expect(paper).toContainText('Facilitation')
     await expect(paper).toContainText('Diploma in Event Design')
     await expect(paper).toContainText('Led workshops for families.')
+    await expect(page.locator('.pick-list .omissions')).toContainText('WK2')
     await expect(paper).not.toContainText(
       /Trained visiting guides|CitySponsor|Neighbourhood Show|Internal team log|Hosted workshops|Attendance log|WK1/,
     )
@@ -247,7 +257,8 @@ test('由任職依次加入技能、同名項目、原句、學歷、佐證和�
     expect(db.data.cases).toHaveLength(1)
     expect(store.read().approvals).toHaveLength(0)
     expect(db.data.evidence[0].evidence_status).toBe('needs-confirmation')
-    expect(db.positions.get('community')?.extra).toEqual(['WK2'])
+    expect(db.positions.get('community')?.extra).toEqual([])
+    expect(db.positions.get('community')?.alternatives).toEqual(['WK2'])
     expect(db.projects.get('WK')?.start_date).toBe('2024-03')
     expect(db.projects.get('EX')?.title).toBe(db.projects.get('WK')?.title)
   })

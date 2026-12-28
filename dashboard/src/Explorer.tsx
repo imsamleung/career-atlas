@@ -24,6 +24,8 @@ export function QuickSearch({ term, change }: { term: string; change: (value: st
     for (const j of data.jobs) add('job', '職位', j.id, j.title, j.company)
     for (const a of data.evidence) add('evidence', '證據', a.id, a.title, a.id, a.details, ...a.claims)
     for (const s of data.sites) add('website', '網站', s.slug, s.title, s.slug)
+    for (const s of data.schools)
+      add('notes', '學歷', s.id, s.title, s.row.qualification, s.classification ?? '', data.notes[s.id])
     for (const a of data.academics) add('notes', '學業', a.id, a.title, a.id)
     for (const a of data.guides) add('notes', '面試', a.id, a.title, a.id, data.notes[a.id])
     for (const a of data.reviews) add('notes', '核對', a.id, a.title, a.id)

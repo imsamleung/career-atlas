@@ -73,6 +73,11 @@ test('匯出時重驗版本、互斥規則及欄位，不接受任意內容', as
     { ids: ['ZZ999'] },
     { text: 'test' },
     { output: 'public' },
+    { label: 'Label only valid when saving' },
+    { scope: { includeJobs: [], omitSchools: [] } },
+    { format: 'cv', scope: { includeJobs: ['missing-role'], omitSchools: [] } },
+    { format: 'cv', scope: { includeJobs: [], omitSchools: ['missing-school'] } },
+    { format: 'cv', scope: { includeJobs: [], omitSchools: [], extra: true } },
   ]) {
     expect((await send(change)).status()).toBe(422)
   }

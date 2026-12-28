@@ -180,12 +180,12 @@ describe('Identity, time and publication', () => {
     const d = sample()
     const school = d.education[0]
     school.end_date = null
-    expect(resumeData(new Library(d)).education[0].period).toBe('Started Sep 2018')
+    expect(resumeData(new Library(d)).schools[0].row.period).toBe('Started Sep 2018')
     school.start_date = null
     school.end_date = '2020-06'
-    expect(resumeData(new Library(d)).education[0].period).toBe('Jun 2020')
+    expect(resumeData(new Library(d)).schools[0].row.period).toBe('Jun 2020')
     school.end_date = null
-    expect(resumeData(new Library(d)).education[0].period).toBeNull()
+    expect(resumeData(new Library(d)).schools[0].row.period).toBeNull()
   })
   it('preserves prior versions while an incomplete role blocks that job and full CV', () => {
     const d = new Library(example()).data
@@ -193,6 +193,11 @@ describe('Identity, time and publication', () => {
     const data = resumeData(new Library(d))
     expect(compose(data, 'resume', 'outreach').packet.experience).toHaveLength(1)
     expect(() => compose(data, 'cv', 'outreach')).toThrow('任職資料尚未確定')
+    const scope = { includeJobs: [], omitSchools: [] }
+    expect(compose(data, 'cv', 'outreach', undefined, scope).packet.experience).toHaveLength(1)
+    expect(() => compose(data, 'cv', 'outreach', undefined, { ...scope, includeJobs: ['earlier'] })).toThrow(
+      '任職資料尚未確定',
+    )
   })
   const invalid: [string, (input: Dataset) => void][] = [
     [

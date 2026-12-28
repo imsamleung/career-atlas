@@ -12,11 +12,10 @@ import {
   Globe,
   LockKeyhole,
   Plus,
-  RefreshCw,
   ShieldCheck,
 } from 'lucide-react'
 import { deliveryLabels, evidenceLabels, reviewLabels, type Project } from '../../src/shared/model.ts'
-import { includes, projectOrder, useAtlas } from './context.ts'
+import { includes, projectOrder, useAtlas, needsProfileReview, pendingTotal } from './context.ts'
 import { Badge, Code, DeliveryBadge, DetailLink, Empty, Heading, Select, TextSearch } from './ui.tsx'
 
 export function ProjectTable({ rows }: { rows?: Project[] }) {
@@ -173,6 +172,7 @@ function revealCell(target: Element | null) {
 }
 
 export function Skills() {
+  const [matrix, showMatrix] = useState(false)
   const { data, inspect, capture } = useAtlas()
   useEffect(() => {
     const resize = () => revealCell(document.activeElement)
@@ -201,23 +201,12 @@ export function Skills() {
     .sort((a, b) => a.name.localeCompare(b.name))
   return (
     <>
-      <Heading title="技能矩陣" description="點選技能或項目代號查看分工。背景技術不會列入個人實作。">
+      <Heading title="技能" description="從每項技能追溯實際工作和履歷原句。項目背景不會當作實作。">
         <div className="action-row">
           <button className="btn primary" onClick={() => capture('skill')}>
             <Plus size={16} />
             新增技能
           </button>
-          {data.guides.map((guide) => (
-            <button
-              key={guide.id}
-              className="btn"
-              title={guide.title}
-              onClick={() => inspect('notes', guide.id)}
-            >
-              <BookOpen size={15} />
-              {guide.title}
-            </button>
-          ))}
         </div>
       </Heading>
       <section className="panel">
@@ -246,78 +235,133 @@ export function Skills() {
             ]}
           />
         </div>
-        <div className="legend">
+        <div className="skill-switch">
           <span>{rows.length} 項技能</span>
-          <span>
-            <i className="matrix-mark direct" />
-            項目實作
-          </span>
-          <span>
-            <i className="matrix-mark context" />
-            項目背景
-          </span>
-          <span>數字為相關任職、學業項目及原句數量</span>
+          <div className="segments" role="group" aria-label="技能檢視">
+            <button aria-pressed={!matrix} onClick={() => showMatrix(false)}>
+              清單
+            </button>
+            <button aria-pressed={matrix} onClick={() => showMatrix(true)}>
+              技能矩陣
+            </button>
+          </div>
         </div>
-        {rows.length ? (
-          <div className="matrix-wrap" onFocusCapture={(event) => revealCell(event.target)}>
-            <table className="matrix" aria-label="技能與項目實作、背景及原句數量">
-              <thead>
-                <tr>
-                  <th>技能</th>
-                  {projects.map((p) => (
-                    <th key={p.id}>
-                      <button title={p.title} onClick={() => inspect('project', p.id)}>
-                        {p.code}
-                      </button>
-                    </th>
-                  ))}
-                  <th>任職</th>
-                  <th>學業</th>
-                  <th>原句</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((s) => (
-                  <tr key={s.id}>
-                    <th scope="row">
-                      <button onClick={() => inspect('skill', s.id)}>
-                        {s.name}
-                        <ArrowUpRight size={13} />
-                      </button>
-                    </th>
-                    {projects.map((p) => {
-                      const direct = p.skills.includes(s.id),
-                        background = p.background.includes(s.id)
-                      const label = s.name + ' · ' + p.code + ' · ' + (direct ? '實作' : '背景')
-                      return (
-                        <td key={p.id} aria-label={direct || background ? undefined : '尚未關聯'}>
-                          {direct || background ? (
-                            <button aria-label={label} title={p.title} onClick={() => inspect('skill', s.id)}>
-                              <i className={'matrix-mark ' + (direct ? 'direct' : 'context')} />
-                            </button>
-                          ) : (
-                            <span className="matrix-null" aria-hidden="true">
-                              ·
-                            </span>
-                          )}
-                        </td>
-                      )
-                    })}
-                    <td>{data.jobs.filter((j) => j.skills.includes(s.id)).length || '—'}</td>
-                    <td>
-                      {data.academics.filter((a) => a.skills.includes(s.id) || a.background.includes(s.id))
-                        .length || '—'}
-                    </td>
-                    <td>{data.claims.filter((c) => c.skills.includes(s.id)).length || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        {!matrix ? (
+          <div className="skill-list">
+            {rows.map((s) => {
+              const work = projects.filter((p) => p.skills.includes(s.id))
+              const roles = data.jobs.filter((j) => j.skills.includes(s.id))
+              const claims = data.claims.filter((c) => c.skills.includes(s.id))
+              const context = projects.filter((p) => p.background.includes(s.id))
+              const use = [
+                work.length && work.length + ' 個實作項目',
+                roles.length && roles.length + ' 段任職',
+                context.length && context.length + ' 個項目背景',
+                data.academics.some((a) => a.skills.includes(s.id) || a.background.includes(s.id)) &&
+                  '學業經驗',
+              ].filter(Boolean)
+              return (
+                <button key={s.id} onClick={() => inspect('skill', s.id)}>
+                  <span>
+                    <strong>{s.name}</strong>
+                    <small>{s.group}</small>
+                  </span>
+                  <span>{use.join(' · ') || '尚未關聯'}</span>
+                  <Badge tone={claims.length ? 'blue' : 'muted'}>{claims.length} 句原句</Badge>
+                  <ChevronRight size={16} />
+                </button>
+              )
+            })}
+            {!rows.length && <Empty>找不到相符的技能</Empty>}
           </div>
         ) : (
-          <Empty>找不到相符的技能</Empty>
+          <>
+            <div className="legend">
+              <span>
+                <i className="matrix-mark direct" />
+                項目實作
+              </span>
+              <span>
+                <i className="matrix-mark context" />
+                項目背景
+              </span>
+              <span>數字為相關任職、學業項目及原句數量</span>
+            </div>
+            {rows.length ? (
+              <div className="matrix-wrap" onFocusCapture={(event) => revealCell(event.target)}>
+                <table className="matrix" aria-label="技能與項目實作、背景及原句數量">
+                  <thead>
+                    <tr>
+                      <th>技能</th>
+                      {projects.map((p) => (
+                        <th key={p.id}>
+                          <button title={p.title} onClick={() => inspect('project', p.id)}>
+                            {p.code}
+                          </button>
+                        </th>
+                      ))}
+                      <th>任職</th>
+                      <th>學業</th>
+                      <th>原句</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((s) => (
+                      <tr key={s.id}>
+                        <th scope="row">
+                          <button onClick={() => inspect('skill', s.id)}>
+                            {s.name}
+                            <ArrowUpRight size={13} />
+                          </button>
+                        </th>
+                        {projects.map((p) => {
+                          const direct = p.skills.includes(s.id),
+                            background = p.background.includes(s.id)
+                          const label = s.name + ' · ' + p.code + ' · ' + (direct ? '實作' : '背景')
+                          return (
+                            <td key={p.id} aria-label={direct || background ? undefined : '尚未關聯'}>
+                              {direct || background ? (
+                                <button
+                                  aria-label={label}
+                                  title={p.title}
+                                  onClick={() => inspect('project', p.id)}
+                                >
+                                  <i className={'matrix-mark ' + (direct ? 'direct' : 'context')} />
+                                </button>
+                              ) : (
+                                <span className="matrix-null" aria-hidden="true">
+                                  ·
+                                </span>
+                              )}
+                            </td>
+                          )
+                        })}
+                        <td>{data.jobs.filter((j) => j.skills.includes(s.id)).length || '—'}</td>
+                        <td>
+                          {data.academics.filter(
+                            (a) => a.skills.includes(s.id) || a.background.includes(s.id),
+                          ).length || '—'}
+                        </td>
+                        <td>{data.claims.filter((c) => c.skills.includes(s.id)).length || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <Empty>找不到相符的技能</Empty>
+            )}
+          </>
         )}
       </section>
+      {data.guides.length > 0 && (
+        <details className="panel skill-notes">
+          <summary>面試筆記</summary>
+          {data.guides.map((g) => (
+            <DetailLink key={g.id} name={g.title} onClick={() => inspect('notes', g.id)} />
+          ))}
+        </details>
+      )}
     </>
   )
 }
@@ -426,23 +470,18 @@ export function Portfolio() {
   )
 }
 
-export function Quality() {
-  const { data, inspect, reload, busy, go, builder } = useAtlas()
+export function Quality({ lastRead }: { lastRead: string }) {
+  const { data, inspect, go, builder } = useAtlas()
   const checks = data.health
   const skipped = checks.filter((c) => c.ok === null).length
-  const profilePending = data.profileStatus !== 'user-confirmed' || data.profileGaps.length > 0
-  const pendingCount = data.pending.length + Number(profilePending)
+  const profilePending = needsProfileReview(data)
+  const pendingCount = pendingTotal(data)
   return (
     <>
       <Heading
         title="資料檢查"
-        description="核對現有資料、原句歸屬及預設履歷。成效及披露權限仍須由本人確認。"
-      >
-        <button className="btn" onClick={reload} disabled={busy}>
-          <RefreshCw size={16} />
-          重新檢查
-        </button>
-      </Heading>
+        description="自動檢查只核對格式、來源和選句。工作事實及披露權限仍須由本人確認。"
+      />
       <div className="twocol">
         <section className="panel">
           <div className="panel-head">
@@ -523,7 +562,7 @@ export function Quality() {
       <section className="panel settings-card">
         <h2>本機工作區</h2>
         <p>
-          {data.recordCount} 項資料 · 修訂 {data.revision} · {data.timezone}
+          {data.recordCount} 項資料 · 修訂 {data.revision} · 上次讀取 {lastRead}（{data.timezone}）
         </p>
         <button type="button" className="btn" onClick={() => go('settings')}>
           前往資料管理

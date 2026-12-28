@@ -100,7 +100,8 @@ async function profile(approved: number) {
       assert.equal(data.sites.filter((p) => p.ready).length, approved)
       const download = {
         key: 'system-analyst',
-        format: 'resume',
+        format: 'cv',
+        scope: { includeJobs: [], omitSchools: [] },
         ids: ['EV11', 'EV2', 'LS6'],
         output: 'json',
         stamp,

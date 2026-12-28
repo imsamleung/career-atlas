@@ -1,7 +1,7 @@
 import { EditRecord } from './Editing.tsx'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronLeft, Download, FileText, LockKeyhole, Plus, X } from 'lucide-react'
-import { months, reviewLabels, evidenceLabels, type Project } from '../../src/shared/model.ts'
+import { cvPositions, months, reviewLabels, evidenceLabels, type Project } from '../../src/shared/model.ts'
 import { claimById, compactTitle, conflict, fileText, request, useAtlas, type Panel } from './context.ts'
 import {
   Badge,
@@ -15,6 +15,7 @@ import {
   Notes,
   SkillTags,
 } from './ui.tsx'
+import { toggleClaim } from './choices.ts'
 import { QuickSearch } from './Explorer.tsx'
 
 function Block({ label, children }: { label: string; children: ReactNode }) {
@@ -58,18 +59,24 @@ function JobDetail({ id }: { id: string }) {
       </p>
       <RecordRef id={job.id} />
       <VerifySource id={job.employerId} />
-      <EditRecord
-        key={job.id}
-        initial={{
-          kind: 'role',
-          id: job.id,
-          title: job.originalTitle ?? job.title,
-          start: job.start ?? '',
-          end: job.end,
-          ongoing: job.ongoing,
-        }}
-        label="編輯任職"
-      />
+      <div className="edit-actions">
+        <EditRecord
+          initial={{ kind: 'employer', id: job.employerId, title: job.company }}
+          label="修改僱主名稱"
+        />
+        <EditRecord
+          key={job.id}
+          initial={{
+            kind: 'role',
+            id: job.id,
+            title: job.originalTitle ?? job.title,
+            start: job.start ?? '',
+            end: job.end,
+            ongoing: job.ongoing,
+          }}
+          label="編輯任職"
+        />
+      </div>
       <Block label="項目及本職位的分工">
         {projects.map((p) => (
           <DetailLink
@@ -192,7 +199,7 @@ function ClaimDetail({ id }: { id: string }) {
   const used = choice.ids.includes(id)
   const conflicts = conflict(claim, choice)
   const evidence = data.evidence.filter((e) => e.claims.includes(id))
-  const position = data.positions.find((p) => p.key === choice.key)
+  const position = cvPositions(data).find((p) => p.key === choice.key)
   return (
     <>
       <div className="detail-meta">
@@ -211,9 +218,7 @@ function ClaimDetail({ id }: { id: string }) {
         </button>
       ) : (
         <div className="add-claim">
-          <p>
-            {compactTitle(position, data.positions)} · {choice.format === 'cv' ? '完整 CV' : '精簡 résumé'}
-          </p>
+          <p>{compactTitle(position, data.positions)}</p>
           <div className="action-row">
             <button
               className="btn primary"
@@ -222,7 +227,7 @@ function ClaimDetail({ id }: { id: string }) {
                   builder()
                   return
                 }
-                setChoice({ ...choice, ids: [...choice.ids.filter((key) => !conflicts.includes(key)), id] })
+                setChoice(toggleClaim(choice, claim))
                 toast('已加入 ' + id)
               }}
             >
@@ -279,12 +284,10 @@ function ClaimDetail({ id }: { id: string }) {
       <Block label="採用方向">
         {data.positions.map((p) => {
           const use = p.primary.includes(id)
-            ? '首選'
-            : p.extra.includes(id)
-              ? '長版增補'
-              : p.alternatives.includes(id)
-                ? '可替換'
-                : ''
+            ? '預選'
+            : [...p.extra, ...p.alternatives].includes(id)
+              ? '可選'
+              : ''
           return use ? (
             <DetailLink
               key={p.key}
@@ -552,9 +555,16 @@ function SourceDetail({ id }: { id: string }) {
           ))}
       </>
     )
-  const doc = [...data.pending, ...data.employers, ...data.academics, ...data.reviews, ...data.guides].find(
-    (r) => r.id === id,
-  )
+  const school = data.schools.find((s) => s.id === id)
+  const employer = data.employers.find((e) => e.id === id)
+  const doc = [
+    ...data.schools,
+    ...data.pending,
+    ...data.employers,
+    ...data.academics,
+    ...data.reviews,
+    ...data.guides,
+  ].find((r) => r.id === id)
   if (!doc) return <p>未找到相應資料。</p>
   const evidence = data.evidence.find((e) => e.id === id)
   if (evidence) return <EvidenceDetail id={id} />
@@ -563,6 +573,32 @@ function SourceDetail({ id }: { id: string }) {
     <>
       <h2>{doc.title}</h2>
       <RecordRef id={doc.id} />
+      {school && (
+        <>
+          <p>{school.row.qualification}</p>
+          <p>{[school.start, school.end].filter(Boolean).join(' – ')}</p>
+          <p>{[school.classification, school.cgpa].filter(Boolean).join(' · ')}</p>
+          <EditRecord
+            label="編輯學歷"
+            initial={{
+              kind: 'education',
+              id: school.id,
+              title: school.title,
+              qualification: school.row.qualification,
+              start: school.start,
+              end: school.end,
+              classification: school.classification,
+              cgpa: school.cgpa,
+            }}
+          />
+        </>
+      )}
+      {employer && (
+        <EditRecord
+          initial={{ kind: 'employer', id: employer.id, title: employer.title }}
+          label="修改僱主名稱"
+        />
+      )}
       <VerifySource id={doc.id} />
       {'status' in doc && <Badge>{reviewLabels[doc.status]}</Badge>}
       {guide && guide.claims.length > 0 && (
@@ -570,7 +606,7 @@ function SourceDetail({ id }: { id: string }) {
           <ClaimTags ids={guide.claims} />
         </Block>
       )}
-      {data.notes[id] ? <Notes text={data.notes[id]} /> : <p>此紀錄沒有補充筆記，請核對相關任職與原句。</p>}
+      {data.notes[id] && <Notes text={data.notes[id]} />}
       {data.jobs
         .filter((j) => j.employerId === id)
         .map((j) => (

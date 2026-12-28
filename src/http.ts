@@ -27,13 +27,22 @@ import {
 const hash = z.string().regex(/^[a-f0-9]{64}$/)
 const key = z.string().regex(slug).max(120)
 const confirmed = { digest: hash, confirmed: z.literal(true) }
-const exportRequest = z.strictObject({
-  format: z.enum(['cv', 'resume']),
-  key,
-  ids: z.array(z.string().regex(bulletPattern)).min(1).max(20000),
-  stamp: hash,
-  output: z.enum(['markdown', 'json', 'version']),
-})
+const exportRequest = z
+  .strictObject({
+    format: z.enum(['cv', 'resume']),
+    key,
+    ids: z.array(z.string().regex(bulletPattern)).min(1).max(20000),
+    stamp: hash,
+    output: z.enum(['markdown', 'json', 'version']),
+    scope: z
+      .strictObject({
+        includeJobs: z.array(key).max(20000),
+        omitSchools: z.array(key).max(20000),
+      })
+      .optional(),
+    label: z.string().min(1).max(100).optional(),
+  })
+  .refine((input) => input.label === undefined || input.output === 'version')
 const intakeRequest = z.strictObject({ stamp: hash, entry: z.unknown() })
 const applyRequest = intakeRequest.extend(confirmed)
 const exchangeRequest = z.strictObject({ stamp: hash, document: z.unknown() })
