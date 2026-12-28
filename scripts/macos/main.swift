@@ -210,7 +210,7 @@ private final class Atlas: NSObject, NSApplicationDelegate {
         } catch { alert("還原未完成", error.localizedDescription) }
     }
 
-    @objc private func help() { NSWorkspace.shared.open(resources.appendingPathComponent("使用指南.txt")) }
+    @objc private func help() { NSWorkspace.shared.open(resources.appendingPathComponent("Guide.txt")) }
     @objc private func quit() { NSApp.terminate(nil) }
     func applicationWillTerminate(_ notice: Notification) { service?.stop() }
 }

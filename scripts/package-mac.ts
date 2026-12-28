@@ -12,6 +12,7 @@ import {
 } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { appRoot } from '../src/paths.ts'
 import { atlasVersion } from '../src/version.ts'
 import { verifyMac } from './verify-mac.ts'
@@ -141,7 +142,9 @@ function assemble() {
     const dir = join('node_modules/zod/v4', part)
     for (const f of readdirSync(join(appRoot, dir))) if (f.endsWith('.js')) include(join(dir, f))
   }
-  copy(join(appRoot, 'scripts/macos/Guide.txt'), join(resources, '使用指南.txt'))
+  // Some ZIP readers assume a legacy filename encoding when ditto omits the
+  // UTF-8 flag. Keep archive names ASCII, including the Chinese user guide.
+  copy(join(appRoot, 'scripts/macos/Guide.txt'), join(resources, 'Guide.txt'))
   icon()
   mkdirSync(dirname(bin), { recursive: true })
   run(
@@ -182,9 +185,19 @@ function assemble() {
 }
 try {
   assemble()
-  await verifyMac(bundle)
   const archive = join(out, label + '.zip')
   run('/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', bundle, archive)
+  // Exercise the actual deliverable away from the checkout so that an
+  // incomplete bundle cannot silently resolve dependencies from this repo.
+  const extracted = mkdtempSync(join(tmpdir(), 'atlas-unpack-'))
+  try {
+    run('/usr/bin/ditto', '-x', '-k', archive, extracted)
+    const installed = join(extracted, name + '.app')
+    run('/usr/bin/codesign', '--verify', '--deep', '--strict', installed)
+    await verifyMac(installed)
+  } finally {
+    rmSync(extracted, { recursive: true, force: true })
+  }
   console.log('App · ' + bundle + '\nZIP · ' + archive)
 } catch (e) {
   rmSync(out, { recursive: true, force: true })

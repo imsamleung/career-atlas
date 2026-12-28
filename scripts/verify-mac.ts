@@ -73,6 +73,7 @@ export async function verifyMac(bundle: string) {
     }
   }
   try {
+    assert.match(readFileSync(join(base, 'Resources/Guide.txt'), 'utf8'), /從本機備份還原副本/)
     assert.equal(cli('where').trim(), home)
     copyFileSync(join(base, 'Resources/examples/first.atlas.json'), join(root, '首批 資料.json'))
     assert.equal(JSON.parse(cli('validate', '首批 資料.json')).valid, true)
