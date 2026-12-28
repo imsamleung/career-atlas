@@ -18,7 +18,7 @@ import type { Entry } from '../../src/core/intake.ts'
 import { deliveryLabels, engagements, months, type Snapshot } from '../../src/shared/model.ts'
 import { allowsParagraphs, textIssue } from '../../src/shared/entry.ts'
 import { includes, request, useAtlas, type IntakeKind, type Page } from './context.ts'
-import { FileRef, Heading, TextSearch } from './ui.tsx'
+import { RecordRef, Heading, TextSearch } from './ui.tsx'
 import './capture.css'
 
 type Kind = IntakeKind
@@ -31,7 +31,7 @@ const options: Record<Kind, { title: string; description: string; icon: LucideIc
   },
   project: {
     title: '工作項目',
-    description: '私人名稱留在經歷庫。履歷只採用可披露的項目標題。',
+    description: '私人名稱留在工作區。履歷只採用可披露的項目標題。',
     icon: Layers3,
     page: 'projects',
   },
@@ -73,8 +73,8 @@ const options: Record<Kind, { title: string; description: string; icon: LucideIc
   },
 }
 type Tier = 'primary' | 'extra' | 'alternative'
-type Result = { path: string; indexed: boolean; claimId?: string; key?: string }
-type Preview = { path: string; summary: string[]; update: boolean; digest: string }
+type Result = { id: string; claimId?: string }
+type Preview = { id: string; summary: string[]; update: boolean; digest: string }
 type Values = Record<string, string>
 export interface CaptureDraft {
   values: Values
@@ -122,12 +122,12 @@ function formEntry(kind: Kind, v: Values, skills: string[], selected: Record<str
   const sentence = v.sentence?.trim() || undefined
   const code = v.code?.trim().toUpperCase() || undefined
   const title = v.title
-  const key = v.key
+  const key = v.key || undefined
   switch (kind) {
     case 'job':
       return {
         kind,
-        company: v.existing || v.company,
+        company: v.existing || v.company || undefined,
         employer: v.existing ? undefined : v.employer,
         title,
         start: v.start,
@@ -151,8 +151,7 @@ function formEntry(kind: Kind, v: Values, skills: string[], selected: Record<str
       return {
         kind,
         role: v.role,
-        code: code ?? '',
-        purpose: key,
+        code,
         title,
         anonymous: v.anonymous,
         terms: split(v.terms || ''),
@@ -191,7 +190,7 @@ function formEntry(kind: Kind, v: Values, skills: string[], selected: Record<str
     case 'website':
       return {
         kind,
-        key,
+        key: v.key,
         title,
         project: v.project,
         claims: chosen('primary'),
@@ -258,17 +257,18 @@ export function Capture({
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
   const meta = options[kind]
-  const companies = [...new Map(data.jobs.map((j) => [j.employerId.slice('employer-'.length), j.company]))]
-  const ongoing = data.jobs.filter((job) => job.employerId === 'employer-' + values.existing && job.ongoing)
+  const companies = data.employers
+  const ongoing = data.jobs.filter((job) => job.employerId === values.existing && job.ongoing)
   const projects = data.projects.filter((p) => kind === 'website' || p.roleIds.includes(values.role))
-  const current = data.jobs.find((j) => j.id === values.role)
   const target = projects.find((p) => p.id === values.project)
   const code = values.code ?? ''
   const used =
     kind === 'project' &&
+    !!code &&
     (data.projects.some((p) => p.code === code) ||
       data.claims.some((c) => c.id.match(/^[A-Z]+/)?.[0] === code))
-  const keyHelp = '小寫英數及連字號，用作穩定檔名。'
+  const keyHelp =
+    kind === 'website' ? '使用小寫英數及連字號。' : '留空會自動產生。自訂時使用小寫英數及連字號。'
   const readyClaims = data.claims.filter(
     (c) => !c.blocked && c.roleId && (kind !== 'website' || c.sourceId === values.project),
   )
@@ -378,13 +378,18 @@ export function Capture({
     )
   }
   const idField = (label: string, placeholder: string, name = 'key') =>
-    field(name, label, placeholder, { hint: keyHelp, pattern: '[a-z0-9]+(?:-[a-z0-9]+)*' })
+    field(name, label, placeholder, {
+      hint: keyHelp,
+      optional: kind !== 'website',
+      pattern: '[a-z0-9]+(?:-[a-z0-9]+)*',
+    })
   const codeField = field('code', kind === 'project' ? '全庫唯一代號' : '原句前綴', '例如 OP', {
+    optional: true,
     pattern: '[A-Z]{2,12}',
     hint:
       kind === 'project'
-        ? '2 至 12 個英文字母，項目改名後仍沿用。'
-        : '2 至 12 個英文字母。同一僱主可沿用，數字由工具遞增。',
+        ? '留空自動產生，或指定 2 至 12 個英文字母。'
+        : '可留空。同一僱主可沿用，數字自動遞增。',
   })
   const roleField = select(
     'role',
@@ -430,7 +435,7 @@ export function Capture({
           confirmed: true,
           digest: preview.digest,
         })
-        setReceipt({ ...saved, key: values.key })
+        setReceipt(saved)
         setPreview(null)
         confirm(false)
         update()
@@ -454,7 +459,7 @@ export function Capture({
     update({ ...form, selected: next })
   }
   function visit() {
-    if (kind === 'position') builder(receipt?.key)
+    if (kind === 'position') builder(receipt?.id)
     else if (receipt?.claimId && !data.positions.length) capture('position', [receipt.claimId])
     else go(meta.page)
   }
@@ -481,12 +486,8 @@ export function Capture({
           <section className="panel entry-sheet saved-entry" role="status">
             <CheckCircle2 size={32} />
             <h2>已儲存{meta.title}</h2>
-            <p>
-              {receipt.indexed
-                ? '經歷索引已更新。'
-                : '原始資料已保存。索引有其他變更，請先核對，再執行 npm run index。'}
-            </p>
-            <FileRef path={receipt.path} />
+            <p>已儲存至目前的工作區。</p>
+            <RecordRef id={receipt.id} />
             <div className="action-row">
               <button className="btn primary" onClick={visit} disabled={busy}>
                 {kind === 'position'
@@ -501,10 +502,6 @@ export function Capture({
               </button>
             </div>
           </section>
-        ) : kind === 'website' && data.siteIssue ? (
-          <div className="panel entry-sheet" role="alert">
-            請先修復網站案例再新增草稿。{data.siteIssue}
-          </div>
         ) : blocked ? (
           <section className="panel entry-sheet">
             <h2>先新增{options[blocked].title}</h2>
@@ -523,7 +520,7 @@ export function Capture({
             <div className="entry-head">
               <div>
                 <h2>{preview ? '核對變更' : meta.title}</h2>
-                <p>{preview ? '請確認目標檔案、任職歸屬和即將加入的內容。' : meta.description}</p>
+                <p>{preview ? '請確認紀錄、任職歸屬和即將加入的內容。' : meta.description}</p>
               </div>
               <span className="entry-step">{preview ? '2 / 2' : '1 / 2'}</span>
             </div>
@@ -570,8 +567,8 @@ export function Capture({
             {preview ? (
               <div className="change-review">
                 <div className="change-target">
-                  <strong>{preview.update ? '更新現有檔案' : '建立新檔'}</strong>
-                  <FileRef path={preview.path} />
+                  <strong>{preview.update ? '更新現有紀錄' : '新增紀錄'}</strong>
+                  <RecordRef id={preview.id} />
                 </div>
                 <ul>
                   {preview.summary.map((line, i) => (
@@ -580,7 +577,9 @@ export function Capture({
                 </ul>
                 <label className="entry-check">
                   <input type="checkbox" checked={confirmed} onChange={(e) => confirm(e.target.checked)} />
-                  我已核對內容與歸屬，同意儲存到這份私人經歷庫。
+                  {data.location === 'demo'
+                    ? '我已核對內容與歸屬，同意暫存於示範工作區。'
+                    : '我已核對內容與歸屬，同意儲存到這份私人工作區。'}
                 </label>
               </div>
             ) : (
@@ -591,13 +590,13 @@ export function Capture({
                       select(
                         'existing',
                         '僱主紀錄',
-                        companies.map(([k, title]) => [k, title + ' · ' + k]),
+                        companies.map(({ id, title }) => [id, title + ' · ' + id]),
                         '新增僱主',
                       )}
                     {!values.existing && (
                       <>
                         {field('employer', '僱主名稱', '履歷上使用的真實名稱')}
-                        {idField('僱主鍵', '例如 north-studio', 'company')}
+                        {idField('僱主代號', '例如 north-studio', 'company')}
                       </>
                     )}
                     {field('title', '實際職銜', '例如 Community Coordinator')}
@@ -641,7 +640,6 @@ export function Capture({
                     {roleField}
                     {select('delivery', '交付狀態', Object.entries(deliveryLabels), '未記錄')}
                     {codeField}
-                    {idField('用途鍵', '例如 member-events')}
                     {used && (
                       <p className="warning wide" role="alert">
                         這組代號已被使用，請另選一組。
@@ -674,11 +672,6 @@ export function Capture({
                         optional: true,
                         hint: '供私人查閱。只有下方選定的履歷原句才會用於求職。',
                       },
-                    )}
-                    {current && code && values.key && (
-                      <code className="draft-path wide">
-                        03-projects/{current.employerId.slice(9)}/{code.toLowerCase()}-{values.key}.md
-                      </code>
                     )}
                   </>
                 )}
@@ -743,7 +736,7 @@ export function Capture({
                 {kind === 'skill' && (
                   <>
                     {field('title', '技能名稱', '例如 Event planning')}
-                    {idField('技能鍵', '例如 event-planning')}
+                    {idField('技能代號', '例如 event-planning')}
                     <div className="entry-field wide">
                       <label htmlFor="skillGroup">分類</label>
                       <input
@@ -765,7 +758,7 @@ export function Capture({
                 {kind === 'education' && (
                   <>
                     {field('title', '院校名稱', '')}
-                    {idField('學歷鍵', '例如 city-college-diploma')}
+                    {idField('學歷代號', '例如 city-college-diploma')}
                     {field('qualification', '學位或資格', '例如 Diploma in Design', { wide: true })}
                     {field('start', '入學月份', '', { type: 'month', optional: true })}
                     {field('end', '完成月份', '', { type: 'month', optional: true })}
@@ -778,7 +771,7 @@ export function Capture({
                 {kind === 'evidence' && (
                   <>
                     {field('title', '佐證名稱', '例如 活動出席紀錄')}
-                    {idField('佐證鍵', '例如 attendance')}
+                    {idField('佐證代號', '例如 attendance')}
                     <div className="wide">
                       {select(
                         'claim',
@@ -797,7 +790,7 @@ export function Capture({
                 {kind === 'position' && (
                   <>
                     {field('title', '方向名稱', '例如 Programme Manager')}
-                    {idField('方向鍵', '例如 programme-manager')}
+                    {idField('方向代號', '例如 programme-manager')}
                     {field('summary', '英文簡介', '簡介只可採用首選原句能支持的事實。', {
                       wide: true,
                       type: 'area',
@@ -887,7 +880,7 @@ export function Capture({
             <footer>
               <span>
                 <LockKeyhole size={14} />
-                {data.location === 'demo' ? '示範資料，關閉後清除' : '私人經歷庫 · ' + data.vaultTag}
+                {data.location === 'demo' ? '示範資料，服務結束後清除' : '私人工作區'}
               </span>
               <div className="action-row">
                 {preview && (

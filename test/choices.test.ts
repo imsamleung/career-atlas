@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { preset, reconcile } from '../dashboard/src/choices.ts'
-import { Library } from '../src/core/library.ts'
+import { demoStore } from '../src/http.ts'
 import { snapshot } from '../src/core/snapshot.ts'
-import { root } from './fixture.ts'
 
-const data = snapshot(new Library(root, 'dashboard'))
+const store = demoStore()
+const data = snapshot(store.read(), [])
+store.close()
 const position = data.positions.find((p) => p.key === data.defaultPosition)!
 
 describe('切換方向及更新選材', () => {

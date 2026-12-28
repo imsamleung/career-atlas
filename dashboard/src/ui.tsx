@@ -173,12 +173,11 @@ export function CopyButton({ text, label = '複製' }: { text: string; label?: s
     </button>
   )
 }
-export function FileRef({ path }: { path: string }) {
-  const reference = path
+export function RecordRef({ id: reference }: { id: string }) {
   return (
     <div className="file-ref">
       <code>{reference}</code>
-      <CopyButton text={reference} label="複製來源路徑" />
+      <CopyButton text={reference} label="複製紀錄代號" />
     </div>
   )
 }

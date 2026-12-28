@@ -18,15 +18,15 @@ export function QuickSearch({ term, change }: { term: string; change: (value: st
   }
   if (term.trim()) {
     for (const p of data.projects)
-      add('project', '項目', p.id, p.title, p.path, p.code, p.anonymous, data.notes[p.id])
-    for (const c of data.claims) add('claim', c.id, c.id, c.text, c.path, ...c.skills)
+      add('project', '項目', p.id, p.title, p.anonymous, p.code, data.notes[p.id])
+    for (const c of data.claims) add('claim', c.id, c.id, c.text, c.title ?? c.sourceId, ...c.skills)
     for (const s of data.skills) add('skill', '技能', s.id, s.name, s.group)
     for (const j of data.jobs) add('job', '職位', j.id, j.title, j.company)
-    for (const a of data.evidence) add('evidence', '證據', a.id, a.title, a.path, a.details, ...a.claims)
-    for (const s of data.sites) add('website', '網站', s.slug, s.title, s.path)
-    for (const a of data.academics) add('notes', '學業', a.id, a.title, a.path)
-    for (const a of data.guides) add('notes', '面試', a.id, a.title, a.path, data.notes[a.id])
-    for (const a of data.reviews) add('notes', '核對', a.id, a.title, a.path)
+    for (const a of data.evidence) add('evidence', '證據', a.id, a.title, a.id, a.details, ...a.claims)
+    for (const s of data.sites) add('website', '網站', s.slug, s.title, s.slug)
+    for (const a of data.academics) add('notes', '學業', a.id, a.title, a.id)
+    for (const a of data.guides) add('notes', '面試', a.id, a.title, a.id, data.notes[a.id])
+    for (const a of data.reviews) add('notes', '核對', a.id, a.title, a.id)
     for (const p of data.positions) {
       if (includes(term, p.key, p.title, p.summary))
         results.push({

@@ -1,109 +1,67 @@
-// Optional local benchmark. No active vault path or private data is used.
+// Local benchmark using only synthetic records and an isolated on-disk database.
 import { strict as assert } from 'node:assert'
 import { once } from 'node:events'
-import { writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { sample } from '../examples/library.ts'
-import { Library } from '../src/core/library.ts'
-import { git } from '../src/core/history.ts'
-import { markdown, saveIndex } from '../src/core/writing.ts'
+import { tmpdir } from 'node:os'
+import { sample, add } from './support.ts'
 import { requireValid } from '../src/core/checks.ts'
+import { collections } from '../src/core/schema.ts'
+import { ready, Workspace } from '../src/storage/workspace.ts'
+import { reviewCase, setApproval } from '../src/service.ts'
 import { dashboardServer } from '../src/http.ts'
 import type { Snapshot } from '../src/shared/model.ts'
 
-function populate(root: string, approved: number) {
-  const run = (...args: string[]) =>
-    git(
-      root,
-      '-c',
-      'core.hooksPath=/dev/null',
-      '-c',
-      'user.name=Atlas Test',
-      '-c',
-      'user.email=test@example.invalid',
-      '-c',
-      'commit.gpgsign=false',
-      ...args,
-    )
-  const commit = () => {
-    run('add', '-A', '--', '.')
-    run('commit', '-qm', 'Synthetic benchmark')
-    return run('rev-parse', 'HEAD').trim()
-  }
-  run('init', '-q')
-  const common = { visibility: 'private', status: 'user-confirmed', source: 'sample-source' }
+function populate(store: Workspace, approved: number) {
+  const doc = sample()
   const codes = Array.from(
     { length: 40 },
     (_, i) => 'Q' + String.fromCharCode(65 + Math.floor(i / 26), 65 + (i % 26)),
   )
   for (const [i, code] of codes.entries()) {
     const title = 'Training programme ' + (i + 1)
-    const header = {
-      ...common,
-      type: 'project',
-      id: 'project-' + code.toLowerCase(),
-      code,
-      title,
-      cv_title: title,
-      employer_id: 'employer-north',
-      role_id: 'role-north-java',
-      skill_ids: ['java'],
-      start_date: null,
-      end_date: null,
-    }
-    const body = [
-      '# ' + title,
-      '',
-      '## CV bullets',
-      '',
-      '| ID | Sentence | Skills |',
-      '| --- | --- | --- |',
-      ...Array.from(
-        { length: 5 },
-        (_, n) =>
-          `| **${code}${n + 1}** | Checked booking ${n + 1} for the programme at branch ${i + 1}. | java |`,
-      ),
-    ].join('\n')
-    writeFileSync(
-      join(root, '03-projects/north', code.toLowerCase() + '-programme.md'),
-      markdown(header, body),
+    const id = 'project-' + code.toLowerCase()
+    const role = 'role-north-java'
+    doc.projects.push(
+      collections.projects.parse({
+        id,
+        code,
+        title,
+        cv_title: title,
+        employer_id: 'employer-north',
+        status: 'user-confirmed',
+        role_ids: [role],
+        skill_ids: ['java'],
+      }),
     )
+    for (let j = 1; j <= 5; j++)
+      doc.claims.push({
+        id: code + j,
+        work_id: id,
+        role_id: role,
+        skill_ids: ['java'],
+        text: 'Checked booking ' + j + ' for the programme at branch ' + (i + 1) + '.',
+      })
+    if (i < approved)
+      doc.cases.push({
+        id: 'programme-' + i,
+        title,
+        project_id: id,
+        claim_ids: [code + '1'],
+        description: 'Community reading project.',
+        body: 'A regional library service.',
+        featured: false,
+      })
   }
-  const source = commit()
-  if (approved) {
-    const cases = (review: string | null) => {
-      for (const [i, code] of codes.slice(0, approved).entries()) {
-        const slug = 'programme-' + (i + 1)
-        const title = 'Reading programme ' + (i + 1)
-        const header = {
-          ...common,
-          type: 'website-project',
-          id: 'web-' + slug,
-          slug,
-          title,
-          source_project_id: 'project-' + code.toLowerCase(),
-          source_revision: source,
-          bullet_ids: [code + '1'],
-          description: 'Booking review for readers.',
-          featured: false,
-          visibility: review ? 'public' : 'public-review',
-          reviewed_revision: review,
-          reviewed_on: review ? '2026-12-27' : null,
-        }
-        writeFileSync(
-          join(root, '09-website', slug + '.md'),
-          markdown(header, '# ' + title + '\n\nA regional reading service.'),
-        )
-      }
-    }
-    cases(null)
-    cases(commit())
-    commit()
+  add(store, doc)
+  for (let i = 0; i < approved; i++) {
+    const state = store.read()
+    const id = 'programme-' + i
+    const { digest } = reviewCase(state, state.stamp, id)
+    setApproval(store, state.stamp, id, digest)
   }
-  saveIndex(new Library(root))
-  requireValid(new Library(root))
+  requireValid(ready(store.read()))
 }
-
 async function median(action: () => Promise<unknown>, n = 7) {
   await action()
   const times: number[] = []
@@ -116,10 +74,11 @@ async function median(action: () => Promise<unknown>, n = 7) {
 }
 
 async function profile(approved: number) {
-  const { dir, dispose } = sample()
+  const dir = mkdtempSync(join(tmpdir(), 'atlas-bench-'))
+  const store = new Workspace(dir)
   try {
-    populate(dir, approved)
-    const server = dashboardServer(dir, 'demo')
+    populate(store, approved)
+    const server = dashboardServer(store)
     try {
       server.listen(0, '127.0.0.1')
       await once(server, 'listening')
@@ -160,7 +119,8 @@ async function profile(approved: number) {
       await new Promise<void>((done) => server.close(() => done()))
     }
   } finally {
-    dispose()
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
   }
 }
 

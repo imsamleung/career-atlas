@@ -1,127 +1,122 @@
-# 開發、驗收與查詢
+# 開發、測試與封裝
 
-[使用指南](../README.md) · [維護與復原](maintenance.md) · [資料規格](standard.md) · [測試](#testing) · [效能](#performance) · [SQLite](#sqlite)
+本專案的可交付物包括本機工作區、瀏覽器介面、命令列、macOS 啟動器、交換規格和虛構範例。程式可從乾淨原始碼副本建置。測試毋須任何人的私人資料、相鄰專案或 Git 歷史。
 
-## 倉庫分工
-
-Career Atlas 可以在沒有任何私人經歷庫的環境完成安裝、示範、建置和驗收。將程式和每位使用者的私人庫放在互相獨立的目錄，各自保存 Git 歷史。個人網站只需讀取 `site --bundle` 成功傳出的批准資料。
-
-| 工作 | 程式入口 | 設計原則 |
-| --- | --- | --- |
-| 建立及選庫 | [paths](../src/paths.ts) · [setup](../src/core/setup.ts) | 優先使用 `CAREER_VAULT`，其次是本機選擇。核對實際路徑及 ID。找不到選定資料時停止操作 |
-| 格式及讀取 | [format](../src/core/format.ts) · [layout](../src/core/layout.ts) · [schema](../src/core/schema.ts) · [reader](../src/core/reader.ts) | 先驗版本和欄位，再依用途讀取檔案。程式與測試不可依賴個人目錄 |
-| 事實及歸屬 | [library](../src/core/library.ts) · [validation](../src/core/validation.ts) · [checks](../src/core/checks.ts) | 職位、項目、技能、原句、證據、選材及審批互相核對 |
-| 新增與修改 | [intake](../src/core/intake.ts) · [writing](../src/core/writing.ts) | 僅接收指定欄位。程式推導目標路徑，先在記憶體驗證，再以預覽摘要及目前檔案核對。新檔不可覆蓋，更新用同目錄暫存檔替換 |
-| 版本 | [history](../src/core/history.ts) | Git 讀取限所選庫。支援早期 `vault/` 子目錄及根目錄。鎖定前核對工作目錄、實際輸入檔清單、Git 內容及選句。歷史表格共用現行解析器，保留舊式條列原句 |
-| 履歷及網站 | [selection](../src/core/selection.ts) · [compose](../src/shared/compose.ts) · [disclosure](../src/core/disclosure.ts) | CLI 和介面共用取材函式。顯示名稱、內部原名、匿名展示文字分開處理。網站重新獨立核對 Git 及授權 |
-| 私人工作區 | [snapshot](../src/core/snapshot.ts) · [http](../src/http.ts) · [dashboard](../dashboard/src/main.tsx) | 本機服務只提供建置資源及指定操作。限制主機、來源和請求類型。只傳送介面所需欄位 |
-| 草稿及交付 | [choices](../dashboard/src/choices.ts) · [Builder](../dashboard/src/Builder.tsx) · [Capture](../dashboard/src/Capture.tsx) | 分頁內保留輸入及選句。重讀時核對舊預設、可用代號及經歷庫識別。預覽確認不跨頁沿用 |
-| 指令及示範 | [cli](../src/cli.ts) · [示範庫](../examples/library.ts) | 結構化輸出寫到 stdout，診斷訊息寫到 stderr。測試及示範只使用虛構資料 |
-
-每次儲存只改一份來源檔，索引可獨立重建。若索引是手動修改過的版本，表單會保留它並提示核對。請避免在寫入期間同時使用多個編輯器改同一份來源。程式不提供多人協作鎖、遠端登入或備份服務。
-
-## 資料界線
-
-- `work` 只供任職時間線使用。`browse` 供查找和私人預覽。`dashboard` 另加經整理的本機檢查和查閱資料。
-- `application` 排除聯絡檔、網站及歷史選材。`site` 排除個人檔和歷史選材。`report` 只將指定的經歷、證據與方向欄位寫入 SQLite。
-- `all` 用於完整資料檢查、重建索引及命令列項目草稿。歷史選材依原提交核對，聯絡檔只在完整讀取時解析。
-- 改動欄位時，同時考慮每個出口是否需要該欄位。按[規格](standard.md)增補測試，確認無關的欄位不會出現在瀏覽器、匯出檔、錯誤訊息和資料庫。
-
-### 本機請求及狀態
-
-| 操作 | 讀取範圍 | 失敗時的行為 |
-| --- | --- | --- |
-| `GET /api/data` | `dashboard`，先核對求職資料，再讀取整組網站紀錄及本機檢查 | 網站紀錄解析或驗證失敗時回傳 `siteIssue` 並隱藏整組案例。個別已批准案例的版本過期則保留項目並停用其匯出 |
-| `POST /api/records/preview`、`/api/records/save` | `dashboard`，重新推導目標、驗證候選內容、比較 `stamp`。儲存時另需 `confirmed` 和匹配的 `digest` | 來源有變或原句歸屬改變時停止寫入。網站損壞時停用網站表單，其他紀錄可儲存，保留原索引。修復後另行重建 |
-| `POST /api/export` | `application`。比較 `stamp` 後重新組稿。選材清單另核對 Git | 來源過期時停止交付。下載和複製核對伺服器輸出，列印前核對 JSON。切換方向、長短版、修改選句、重讀或離開頁面會取消尚未完成的交付 |
-| `GET /api/site/<slug>`、CLI `site --bundle` | `site`。重讀展示欄位、原始項目、送審內容及已提交批准稿 | 未通過的案例不會發出。整組匯出遇到任何未通過的公開案例便停止，呼叫端須檢查退出狀態 |
-
-`Library.sourceStamp` 使用經歷庫設定、求職紀錄及來源和決策清單的解析結果。`dashboard` 和 `application` 必須得出同一值。網站、聯絡檔、歷史清單、衍生索引及 Git 狀態不參與這項比較。若新增會影響履歷的輸入，必須同步更新讀取範圍、指紋及 Git 鎖定清單。`digest` 另涵蓋經歷庫 ID、目標路徑、原始檔及候選文字。兩者只用於比對變更，沒有登入或授權作用。
-
-`vaultTag` 僅供顯示。工作區以完整 ID 衍生的 `vaultKey` 區分分頁內的草稿。切換庫時清除表單及選材，勿把私人內容寫入網址、瀏覽器儲存空間或遙測。出現版本衝突時顯示保留或重設選項。被刪除的 ID 不能送往匯出端。確認狀態屬於當次預覽，失效後必須重新預覽。
-
-數據證據分兩層核對。`validateEvidence` 及 `validateReview` 處理欄位、來源及段落歸屬。`resolveMeasurements` 只替換本人覆核過的完整句子。`blocked` 和 `evidenceLevel` 供介面、輸出、索引及查詢共用。狀態改動要同步測試未受影響的方向、當前選句及整庫檢查。手動調整現有 YAML 時參考[證據例子](standard.md#evidence)。
-
-<a id="testing"></a>
-## 測試及驗收
-
-在程式根目錄執行。首次安裝使用 `nvm use`、`npm ci` 和 `npx playwright install chromium webkit`。日常使用只需前兩項，瀏覽器引擎供開發測試。
-
-| 指令 | 檢查 |
-| --- | --- |
-| `npm run verify` | 程式整體驗收。依次執行型別、ESLint、Prettier、Vitest、建置，以及 Chromium 和 WebKit 測試 |
-| `npm test`、`npm run test:ui` | 格式、真實 Git 操作、SQLite、CLI、讀寫和選材測試。後者提供單項重跑介面 |
-| `npm run test:e2e`、`npm run test:e2e:ui` | 完整操作、窄屏、列印、匯出及本機服務。後者提供逐步檢視 |
-| `npm run benchmark` | 可選的本機效能比較，使用三個臨時 Git 經歷庫 |
-| `npm run format` | 自動整理程式及設定。Markdown、鎖檔及本機產物不會重排 |
-| `npm run check` | **另行檢查選定的私人庫**。包括歷史選材、網站審批、索引、Markdown 連結及存在的範本套件 |
-
-Vitest UI 預設只在本機 51204 提供，按 `q` 離開。Playwright 在本機啟動臨時測試服務，無須預先執行 `npm start`。如 45397 已被使用，可執行 `ATLAS_TEST_PORT=45398 npm run test:e2e`。
-
-[畫面測試](../test/e2e/layout.spec.ts)以虛構履歷核對 A4 頁數、排版尺寸、隱藏內容及網絡請求。macOS 另有兩張像素基準圖。改版時先核對差異，再按需要執行 `npm run test:e2e -- --grep 虛構履歷 --update-snapshots`。切勿提交私人庫的截圖、報告或追蹤檔。
-
-Chromium 會在同一分頁為各方向的兩種履歷分別開關自動頁首頁尾，略過 PDF 建立及修改時間後比較兩份輸出。若升級瀏覽器後出現差異，先讀取兩份 PDF 的文字及文件屬性，再逐頁核對版面。PDF 文字可能經過壓縮，直接搜尋檔案位元組會漏掉網址。
-
-[空白庫測試](../test/e2e/onboarding.spec.ts)從建立第一份任職到匯出、重開和拒絕過期請求。[文件測試](../test/standard.test.ts)直接讀取格式指南的四份檔案。每次更新格式時，連同最小範例及舊版本兼容性一起驗收。
-
-### 改動時優先重跑的案例
-
-| 風險 | 回歸測試與重點 |
-| --- | --- |
-| 私隱、批准、版本還原（CA-01、04、12、15） | [歷史](../test/history.test.ts)、[搬遷](../test/migration.test.ts)、[跨檔核對](../test/integrity.test.ts)。涵蓋跨行名稱、未提交批准、撤回、忽略檔案、退役代號及乾淨副本還原 |
-| 量度值、日期、技能（CA-03、05、11、16） | [資料核對](../test/integrity.test.ts)、[寫入](../test/intake.test.ts)、[SQLite](../test/sqlite.test.ts)。把改句、爭議、任期空檔和背景經驗列為反例 |
-| 交付、重讀、暫存、同名方向（CA-02、06、08、09、10、14） | [選材狀態](../test/choices.test.ts)、[操作保護](../test/e2e/safeguards.spec.ts)。以臨時庫模擬實際檔案變更，攔截剪貼簿和列印以免影響使用者裝置 |
-| 鍵盤及文字對比（CA-07、13） | [自動掃描](../test/e2e/accessibility.spec.ts)只在虛構頁面載入開發依賴 axe-core。另直接計算單字元計數及矩陣符號與底色的對比，逐鍵核對 320 像素下的矩陣和對話框返回焦點 |
-
-發佈前用 320、390、768、850 像素及桌面尺寸檢查長標題、留白、放大文字、選單與錯誤提示。核對剪貼簿權限被拒、讀屏軟件的焦點及提示。自動測試不能證明所有裝置或輔助技術均可用。
-
-### Chrome 實機複驗
-
-- **矩陣焦點（CH-01）**。在示範庫的「技能矩陣」把焦點移到 Angular 的 LO 背景格，將 Chrome 由 100% 放大至 400%。捲動外層頁面，再以 Shift+Tab 回到 RS 欄。四邊焦點框和欄名都應可見。Enter 開啟 Lantern Returns，Escape 回到同一欄。保留焦點重複縮放。根頁面的捲動留白和工具列共用高度，矩陣另按實際首欄及表頭修正內部捲動。
-- **原生列印（CH-02）**。依[交付步驟](maintenance.md#print)各存一份短版及多頁長版。長版可在「全部原句」多選素材。核對文件標題、檔名、每頁的上下留白、最後一句和 JSON 順序，確認沒有本機網址或編輯器名稱。再試取消，確認工作區標題復原。使用支援分頁複製內距的瀏覽器時，列印樣式將垂直留白放在每頁的正文內，避免瀏覽器在頁邊加入文字。其餘瀏覽器沿用標準頁邊距。
-- **字型與可讀性**。畫面保留 Inter。列印優先使用系統字型，避免部分 Chromium 版本將可變字型輸出為帶有字形邊界警告的 Type 3 字型。列印另會停用連字，請從 PDF 複製 `fluent` 核對首兩個字母，確認文字可搜尋，跨頁原句沒有遺漏、重複或裁切。
-
-<a id="performance"></a>
-## 效能比較
-
-在相同裝置、Node.js 和 Git 版本執行 `npm run benchmark`。[測量程式](../test/benchmark.ts)只建立虛構資料，使用本機隨機連接埠。固定 46 個項目、229 句素材及 6 個方向，分別加入 0、4、12 份已批准案例。每個操作先暖機一次，再記錄 7 次工作區讀取、7 次相同 JSON 履歷匯出、5 次新增技能預覽的端到端中位毫秒數。結果不含建置時間。測試不會將個別機器的時限當作通過門檻。
-
-若網站案例增多令一般履歷下載持續變慢，先檢查 `/api/export` 是否意外重建整個工作區。網站版本檢查可在一次讀取中共用不可變的 Git 物件，`git cat-file --batch` 以位元組長度處理跨行及多語文字。個別版本找不到時回到逐項核對，不能把預載成功當作發佈許可。保留即時工作檔檢查，避免跨請求重用舊批准結果。
-
-<a id="sqlite"></a>
-## SQLite 私人查詢
-
-在程式目錄按需執行 `npm run sqlite`。預設重建**選定經歷庫內**的 `local-only/queries/career.sqlite`。也可指定現有私人目錄中的絕對路徑，例如 `npm run sqlite -- /absolute/path/to/private/analysis.sqlite`。程式目錄禁止寫入查詢檔。這個功能使用 Node 內建的 `node:sqlite`，指定的 Node.js 22 版本會顯示實驗功能提示。
-
-先關閉其他查詢工具。[匯出程式](../src/storage/sqlite.ts)檢查舊檔類型，在暫存目錄建立新檔，通過完整性及外鍵檢查後才替換。快照含原句和內部代號，限私人分析。唯讀權限沒有加密作用。若原始紀錄改動，請重新產生快照。
-
-安裝 `sqlite3` 後，可在**經歷庫根目錄**執行以下指令。也可用本機 SQLite 瀏覽器查閱。
+## 環境與驗證
 
 ```sh
-sqlite3 -readonly -header -column local-only/queries/career.sqlite
+nvm install
+nvm use
+npm ci
+npx playwright install chromium webkit
+npm run verify
+npm run benchmark
 ```
 
-```sql
--- 哪些技能已在項目實作，仍未有履歷原句支持？
-SELECT name, direct_projects, context_projects
-FROM skill_matrix
-WHERE direct_projects > 0 AND supporting_claims = 0
-ORDER BY direct_projects DESC, name;
+- [.nvmrc](../.nvmrc) 固定 Node.js 22.24.0。這是本次驗證及封裝版本。原始碼使用 Node 直接執行可移除型別的 TypeScript，`node:sqlite` 在此版本會向 stderr 發出實驗性提示。必須另跑 TypeScript 檢查。
+- `npm start` 先建置介面再啟動本機服務。需要獨立的示範環境時使用 `npm run demo`。`npm run serve` 只使用已建置檔案。`PORT` 可指定 1024 至 65535 的本機連接埠。桌面啟動器由作業系統分派埠。
+- `npm run verify` 依次執行 `typecheck`、`lint`、`format:check`、Vitest 和建置後的 Playwright。`npm run test:ui` 和 `npm run test:e2e:ui` 只限本機開發。Playwright 預設使用 `127.0.0.1:45397`，如有衝突請設定 `ATLAS_TEST_PORT`。不重用既有伺服器。
+- Playwright 的桌面專案為 Chromium 1440 × 980，手機專案為 WebKit 390 × 844。部分測試另設窄視窗。HTTP 合約測試只在桌面專案執行一次。視覺基準只在 macOS 比對。更新基準前先核對差異，保留虛構內容。測試預設不保留瀏覽紀錄、影片或追蹤檔。
+- 基準測試在暫存目錄建立 SQLite 主庫及回送服務，用相同虛構資料量比較不同批准數目。讀取與履歷匯出各暖機後量度七次，新增預覽五次，報告中位數。請記錄平台、版本及樣本量。
 
--- 哪些原句仍待確認或暫停使用？
-SELECT claim_id, project, review_status, evidence_status, evidence_review_status, blocked_reason
-FROM claim_catalogue
-WHERE blocked_reason IS NOT NULL OR review_status <> 'user-confirmed'
-   OR evidence_status LIKE '%pending-review%' OR evidence_status LIKE '%needs-confirmation%'
-   OR evidence_review_status LIKE '%needs-confirmation%';
+## 程式分工
 
--- 各方向有哪些首選原句？
-SELECT direction, priority, claim_id, role, project, sentence
-FROM position_material
-WHERE tier = 'primary'
-ORDER BY direction, priority;
+| 位置 | 責任 |
+| --- | --- |
+| [schema.ts](../src/core/schema.ts)、[transfer.ts](../src/shared/transfer.ts) | 唯一外部格式的型別、嚴格欄位、預設值、大小上限及 JSON 重複鍵檢查 |
+| [library.ts](../src/core/library.ts)、[validation.ts](../src/core/validation.ts) | 以完整資料建立關聯，驗證穩定代號、來源、歸屬、任期、選材、資格、量度值和草稿 |
+| [exchange.ts](../src/core/exchange.ts) | 比較目標和輸入，建立新增、相同、衝突和警告清單。只在沒有衝突時產生整批候選資料 |
+| [intake.ts](../src/core/intake.ts)、[edit.ts](../src/core/edit.ts)、[review.ts](../src/core/review.ts) | 新增、修訂、處理待辦與證據狀態。候選資料先通過相同的完整驗證 |
+| [service.ts](../src/service.ts) | 共用操作，建立預覽、核對確認、保存版本、限制公開批准。供 CLI 和 HTTP 調用 |
+| [workspace.ts](../src/storage/workspace.ts)、[editions.ts](../src/storage/editions.ts)、[backup.ts](../src/storage/backup.ts) | 主庫、交易、識別、版本、備份與復原 |
+| [sqlite.ts](../src/storage/sqlite.ts)、[report.sql](../src/storage/report.sql) | 獨立的私人分析報表。以欄位白名單產生，可隨時重建 |
+| [selection.ts](../src/core/selection.ts)、[compose.ts](../src/shared/compose.ts) | 由已驗證的關聯產生選材資料。瀏覽器和 CLI 共用組稿邏輯和 Markdown 輸出 |
+| [snapshot.ts](../src/core/snapshot.ts)、[disclosure.ts](../src/core/disclosure.ts) | 私人前端讀取欄位、常見披露風險篩查、案例審批依據及可輸出的展示欄位 |
+| [cli.ts](../src/cli.ts)、[http.ts](../src/http.ts)、[server.ts](../src/server.ts) | 命令列、受限的本機操作和程序生命週期。瀏覽器無權選擇磁碟位置 |
+| [main.tsx](../dashboard/src/main.tsx)、[Workspace.tsx](../dashboard/src/Workspace.tsx) | 首次使用、示範、切頁、讀取、資料管理、匯入預覽、已保存版本和備份 |
+| [Capture.tsx](../dashboard/src/Capture.tsx)、[Editing.tsx](../dashboard/src/Editing.tsx)、[Builder.tsx](../dashboard/src/Builder.tsx) | 新增、修訂、選材及交付 |
+| [main.swift](../scripts/macos/main.swift) | 選單列、工作區選擇、還原入口、內置 CLI 及本機服務啟停 |
+
+### 交換規格和私人資料
+
+只接受[標準文件](standard.md)。檔案、標準輸入和介面使用相同輸入結構。不把外部產品的目錄規則、資料庫驅動或轉換邏輯放進核心。請在來源端維護轉換程式，使用兩份[範例](../examples/first.atlas.json)及[追加資料](../examples/extend.atlas.json)驗證映射。
+
+修改欄位時先更新 `exchangeSchema` 和語意檢查，再重新產生可分發規格。
+
+```sh
+node src/cli.ts schema > schema/atlas-v1.schema.json
+npm run -s career -- validate examples/first.atlas.json
+npm run -s career -- validate examples/extend.atlas.json --against examples/first.atlas.json
+npm run -s career -- validate examples/demo.atlas.json
 ```
 
-[資料表和視圖](../src/storage/report.sql)分開計算項目實作、背景、職位與學業技能。`tier` 分為 `primary`、`extra`、`alternative`。`evidence_status` 為空代表沒有直接關聯的成果紀錄。資料庫內僱主、職位和學業項目的數字編號只適用於該次快照，不可代替來源 ID。
+[test/standard.test.ts](../test/standard.test.ts) 核對產生檔與執行中規格相同，再透過另一套嚴格的 Ajv 2020 驗證器與格式檢查驗證範例和錯誤樣本。跨紀錄引用、時區、日期先後、欄位組合和文字篩查仍由 Atlas 檢查。若加入集合，亦要檢查代號命名空間、SQLite 外鍵、主庫版本、讀取投影、匯入摘要、組稿、匿名輸出和復原。
 
-項目實作技能取自項目直接技能及其原句已驗證的技能標記，按鍵去重。單有職位技能並不代表每個項目都曾實作。待重核的量度值不會代入查詢檔，查閱 `blocked_reason` 可找出停用原因。
+### 交給外部來源的規格包
+
+只需分發 `docs/standard.md`、`schema/atlas-v1.schema.json` 和 `examples` 下的 `first.atlas.json`、`extend.atlas.json`、`demo.atlas.json`。保留相對目錄，便可離線查閱範例。不要附上工作區、副本、其他來源資料或執行環境。完成驗證後，可在專案根目錄建立規格包。請使用新輸出位置。
+
+```sh
+OUT="$(mktemp -d)"
+mkdir -p "$OUT/Atlas-JSON-v1/docs" "$OUT/Atlas-JSON-v1/schema" "$OUT/Atlas-JSON-v1/examples"
+cp docs/standard.md "$OUT/Atlas-JSON-v1/docs/"
+cp schema/atlas-v1.schema.json "$OUT/Atlas-JSON-v1/schema/"
+cp examples/first.atlas.json examples/extend.atlas.json examples/demo.atlas.json "$OUT/Atlas-JSON-v1/examples/"
+(cd "$OUT" && zip -q -r Atlas-JSON-v1.zip Atlas-JSON-v1)
+echo "$OUT/Atlas-JSON-v1.zip"
+```
+
+### 交易與重試
+
+1. `Workspace.read()` 在一致的交易內重建 `Library`，產生包含工作區 ID、修訂號、正規化資料和批准的 `stamp`。保存履歷副本不改動這些來源。
+2. 建立預覽時核對 `stamp`。合併摘要 `digest` 綁定該次的目的地及正規化輸入，修訂摘要綁定候選資料。物件鍵排序，保留陣列次序。預覽不會改動紀錄。
+3. 確認時使用 `BEGIN IMMEDIATE`。在鎖內重查目標、重算候選與摘要，只寫入有變更的紀錄，撤回受影響的批准。整批成功才提交。重複匯入相同資料不推進修訂號。
+4. 失敗會回滾。遇到過期、鎖定或中斷，先讀回實際結果再決定是否重新預覽。不要自動沿用舊確認或盲目再存一份履歷版本。
+
+`workspace.sqlite` 使用 `application_id = 0x43415432`、`user_version = 1`，另有 `workspace.id` 供識別核對。每個集合各用一張 STRICT 表，按紀錄保存 JSON，檢查代號一致，對固定關係設外鍵。載入時再核對跨類別及多值關係。私人報表使用 `application_id = 1128354892`。報表工具拒絕替換其他類型的檔案。
+
+`VACUUM INTO` 在私有暫存位置建立一致副本。再次讀取時核對 SQLite 結構、外鍵、職涯資料和歷史版本內容。復原時在全新暫存庫的一個交易內重建資料與版本，核對結果後才放到新的工作區。新目的地不會承接原有公開批准。完整程序見[維護手冊](maintenance.md)。
+
+### 資料出口
+
+- `Snapshot` 供本人操作。名稱、履歷原句、工作記錄與部分私人筆記只可留在本機。新資料欄位要逐個決定是否加入。
+- `Packet` 是履歷成稿。由 `compose` 檢查任期、來源、互斥組、技能與簡介依據，排除內部 ID 及私人備註。交付前服務端重新組稿，前端核對文字或排版資料與當時預覽一致。
+- `SavedEdition` 是私人歷史。保存 ID、當時的有序選句、來源摘要、方向、版本、時間及完整成稿。下載是獨立操作。沒有 PDF 位元組，也不可重新匯入為現有資料。
+- 網站案例僅提供 `slug`、`title`、`description`、`featured`、`body`。審批綁定匿名內容、職位、引用原句、項目、僱主和有關證明。資料變更時重新計算，匯出前再核對有效性。核准不會觸發網絡發佈。
+- 工作區 JSON 保留來源和私人欄位。資料最小化及人手核對仍然必要。摘要只能檢查內容是否相同，無法證明提交者身份或證據真確性。
+
+## 內部 HTTP 介面
+
+只綁定 `127.0.0.1`，使用所屬埠的 Host 和 Origin。API 要求 `X-Career-Client: dashboard`。若有 Fetch Metadata，必須是同源。寫入另需相符 Origin 和 `application/json`。靜態資源只有建置頁面和指定類型的資產。回應禁用快取。通道沒有獨立登入，同機程式仍屬信任邊界。外部工具應使用[文件和 CLI](standard.md)。
+
+以下路徑以 `/api/` 開始。從私人頁面開啟 `/?demo` 時改走 `/api/demo/`，共用該次服務的虛構記憶體工作區。純示範服務不會開啟任何私人主庫。
+
+| 操作 | 請求 |
+| --- | --- |
+| `GET data` | 未初始化時回傳 `setup` 和 `stamp`，其餘情況回傳私人畫面資料 |
+| `POST workspace` | `stamp, name, zone` |
+| `GET exchange/schema`、`GET exchange/example` | 下載格式或首批範例 |
+| `POST exchange/preview`、`POST exchange/merge` | `stamp, document`。合併另需 `digest` 和 `confirmed: true` |
+| `POST exchange/export`、`POST backup` | `stamp, confirmed: true` |
+| `POST records/preview`、`POST edit/preview` | `stamp, entry` |
+| `POST records/save`、`POST edit/save` | `stamp, entry, digest, confirmed: true` |
+| `POST export`、`POST versions/open` | 前者接受 `stamp, key, format, ids, output`，後者接受 `stamp, id` |
+| `POST cases/review`、`POST cases/approval` | `stamp, id`。批准另需核對所得 `digest` 及 `confirmed: true`，撤回時摘要為 `null` |
+| `GET site/<id>` | 重新核對批准後匯出單一案例 |
+
+## macOS 封裝與版本更新
+
+```sh
+npm run verify
+npm run package:mac
+```
+
+封裝需要 macOS、可用的 Xcode 命令列工具、Swift 編譯器、對應 SDK、`sips`、`iconutil`、`codesign`、`ditto` 和附帶 LICENSE 的指定 Node 發行版。編譯目標為 macOS 13，同架構封裝。執行過的平台以[驗收紀錄](acceptance.md)為準。
+
+[封裝程式](../scripts/package-mac.ts) 在 `releases/` 的新目錄內建立 App 和 ZIP。只複製明確清單內的執行檔、服務模組、建置資產、格式、虛構資料、所需相依套件、授權及指南。新增執行期模組時必須同步核對此清單。桌面版透過內置執行環境啟動服務，監看父程序輸入管道，桌面程序結束時服務也會停止。
+
+[封裝測試](../scripts/verify-mac.ts) 使用全新位置及 `--check-launch` 驗證真正的子程序、內置 CLI、離線驗證、兩批匯入、關閉與重開、保存版本和備份復原。此模式不會修改桌面偏好或自動開啟瀏覽器。交付前另將 ZIP 解壓至原始碼與 `node_modules` 以外，核對簽署並測試可獨立啟動。
+
+- `package.json`、鎖定檔和 [version.ts](../src/version.ts) 的發布版本應一致。更改資料結構前保留可讀的舊版備份，明確更新主庫版本並以獨立副本測試升級和失敗復原。當前版本拒絕未知結構。
+- 交換格式與主庫分開版本管理。破壞既有交換語意的改動須有新版本、範例和來源端說明。
+- 此建置只作 ad hoc 簽署。正式向公眾分發仍需相應的簽署、公證與乾淨機器驗收。請勿把本機的簽署檢查當成公開發行認證。

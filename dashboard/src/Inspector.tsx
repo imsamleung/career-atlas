@@ -1,3 +1,4 @@
+import { EditRecord } from './Editing.tsx'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ChevronLeft, Download, FileText, LockKeyhole, Plus, X } from 'lucide-react'
 import { months, reviewLabels, evidenceLabels, type Project } from '../../src/shared/model.ts'
@@ -10,7 +11,7 @@ import {
   CopyButton,
   DeliveryBadge,
   DetailLink,
-  FileRef,
+  RecordRef,
   Notes,
   SkillTags,
 } from './ui.tsx'
@@ -24,6 +25,26 @@ function Block({ label, children }: { label: string; children: ReactNode }) {
     </section>
   )
 }
+function VerifySource({ id }: { id: string }) {
+  const { data, inspect } = useAtlas()
+  const row = data.pending.find((p) => p.id === id)
+  if (!row) return null
+  if (row.gaps.length)
+    return (
+      <Block label="先處理待確認事項">
+        {row.gaps.map((code) => (
+          <DetailLink
+            key={code}
+            name={code}
+            sub={data.decisions.find((v) => v.code === code)?.description}
+            onClick={() => inspect('source', code)}
+          />
+        ))}
+      </Block>
+    )
+  if (data.positions.some((p) => p.key === id) || data.evidence.some((e) => e.id === id)) return null
+  return <EditRecord key={id} initial={{ kind: 'confirm', id }} label="核對並確認紀錄" />
+}
 function JobDetail({ id }: { id: string }) {
   const { data, inspect } = useAtlas()
   const job = data.jobs.find((j) => j.id === id)!
@@ -35,7 +56,20 @@ function JobDetail({ id }: { id: string }) {
       <p>
         {job.company} · {months(job)}
       </p>
-      <FileRef path={job.source.path} />
+      <RecordRef id={job.id} />
+      <VerifySource id={job.employerId} />
+      <EditRecord
+        key={job.id}
+        initial={{
+          kind: 'role',
+          id: job.id,
+          title: job.originalTitle ?? job.title,
+          start: job.start ?? '',
+          end: job.end,
+          ongoing: job.ongoing,
+        }}
+        label="編輯任職"
+      />
       <Block label="項目及本職位的分工">
         {projects.map((p) => (
           <DetailLink
@@ -80,7 +114,8 @@ function ProjectDetail({ project: p }: { project: Project }) {
           .filter(Boolean)
           .join(' · ')}
       </p>
-      <FileRef path={p.path} />
+      <RecordRef id={p.id} />
+      <VerifySource id={p.id} />
       <div className="segments tabs" aria-label="項目內容">
         {[
           ['claims', '原句 ' + claims.length],
@@ -132,7 +167,7 @@ function ProjectDetail({ project: p }: { project: Project }) {
           </Block>
           {p.review && (
             <Block label="技術核對">
-              <ReviewLink path={p.review} />
+              <ReviewLink id={p.review} />
             </Block>
           )}
         </>
@@ -140,13 +175,13 @@ function ProjectDetail({ project: p }: { project: Project }) {
     </>
   )
 }
-function ReviewLink({ path }: { path: string }) {
+function ReviewLink({ id }: { id: string }) {
   const { data, inspect } = useAtlas()
-  const r = data.reviews.find((r) => r.path === path.split('#')[0])
+  const r = data.reviews.find((r) => r.id === id)
   return r ? (
-    <DetailLink name={r.title} sub={path} onClick={() => inspect('notes', r.id)} />
+    <DetailLink name={r.title} sub={id} onClick={() => inspect('notes', id)} />
   ) : (
-    <FileRef path={path} />
+    <RecordRef id={id} />
   )
 }
 function ClaimDetail({ id }: { id: string }) {
@@ -212,7 +247,14 @@ function ClaimDetail({ id }: { id: string }) {
             onClick={() => inspect('project', project.id)}
           />
         )}
-        <FileRef path={claim.path + '#cv-bullets'} />
+        <RecordRef id={claim.id} />
+        {!claim.measured && (
+          <EditRecord
+            key={claim.id}
+            initial={{ kind: 'claim', id: claim.id, text: claim.text }}
+            label="編輯原句"
+          />
+        )}
       </Block>
       <Block label="原句直接支持的技能">
         <SkillTags ids={claim.skills} />
@@ -313,7 +355,7 @@ function SkillDetail({ id }: { id: string }) {
 function EvidenceDetail({ id }: { id: string }) {
   const { data, inspect } = useAtlas()
   const item = data.evidence.find((e) => e.id === id)!
-  const subject = [...data.projects, ...data.academics].find((p) => p.id === item.subject)
+  const subject = [...data.projects, ...data.employers, ...data.academics].find((p) => p.id === item.subject)
   return (
     <>
       <div className="detail-meta">
@@ -324,7 +366,31 @@ function EvidenceDetail({ id }: { id: string }) {
       <p>
         審閱 {item.reviewed ?? '未記錄'} · 整項核實 {item.verified ?? '尚未完成'}
       </p>
-      <FileRef path={item.path} />
+      <RecordRef id={item.id} />
+      {item.evidenceRef && (
+        <p>
+          證據來源 ·{' '}
+          {[...data.sources, ...data.reviews].find((s) => s.id === item.evidenceRef)?.title ??
+            item.evidenceRef}
+        </p>
+      )}
+      {item.gaps.length ? (
+        <VerifySource id={item.id} />
+      ) : (
+        <EditRecord
+          key={item.id}
+          label="審閱佐證"
+          initial={{
+            kind: 'evidence',
+            id: item.id,
+            level: item.level === 'needs-confirmation' ? 'pending-review' : item.level,
+            reference:
+              item.level === 'corroborated' || item.level === 'verified'
+                ? (item.evidenceRef ?? undefined)
+                : undefined,
+          }}
+        />
+      )}
       {subject && (
         <DetailLink
           name={subject.title}
@@ -339,27 +405,106 @@ function EvidenceDetail({ id }: { id: string }) {
       <Block label="依據及限制">
         <Notes text={item.details} />
       </Block>
-      {item.review && <ReviewLink path={item.review} />}
+      {item.review && <ReviewLink id={item.review} />}
     </>
   )
 }
 function SiteDetail({ id }: { id: string }) {
-  const { data, inspect, toast } = useAtlas()
+  const { data, inspect, toast, refresh } = useAtlas()
+  const [preview, review] = useState<{
+    digest: string
+    eligible: boolean
+    fields: { title: string; description: string; body: string; slug: string; featured: boolean }
+  } | null>(null)
+  const [checked, check] = useState(false)
+  const [busy, wait] = useState(false)
+  const [error, warn] = useState('')
+  async function act(action: 'review' | 'revoke' | 'approve') {
+    wait(true)
+    warn('')
+    try {
+      const params = { stamp: data.stamp, id }
+      if (action === 'review') {
+        check(false)
+        review(await request('cases/review', params))
+      } else {
+        if (action === 'approve' && (!checked || !preview?.eligible)) return
+        await request('cases/approval', {
+          ...params,
+          digest: action === 'revoke' ? null : preview?.digest,
+          confirmed: true,
+        })
+        if (await refresh())
+          toast(action === 'approve' ? '已批准這份匿名案例。' : '已撤回批准，先前下載的檔案不受影響。')
+      }
+    } catch (e) {
+      check(false)
+      review(null)
+      warn(e instanceof Error ? e.message : '未能更新狀態。')
+    } finally {
+      wait(false)
+    }
+  }
   const site = data.sites.find((s) => s.slug === id)!
   const source = data.projects.find((p) => p.id === site.project)!
   const allowed = site.ready
   return (
     <>
       <h2>{site.title}</h2>
-      <FileRef path={site.path} />
+      <RecordRef id={site.slug} />
       <Block label="公開前核對">
-        <p>{site.current ? '來源與指定版本一致' : '來源未鎖定或已變更，須重新審閱'}</p>
+        <p>{site.ready ? '來源與批准內容一致' : '私人草稿只供本人查閱。'}</p>
         {site.issue && <p className="warning">{site.issue}</p>}
         <p>
-          {site.reviewed ? '批准日期 ' + site.reviewed : '尚未經本人批准'} {site.gaps.join('、')}
+          {site.reviewed
+            ? '批准日期 ' + new Date(site.reviewed).toLocaleDateString('zh-HK', { timeZone: data.timezone })
+            : '尚未經本人批准'}{' '}
+          {site.gaps.join('、')}
         </p>
+        {error && (
+          <p className="entry-error" role="alert">
+            {error}
+          </p>
+        )}
+        {!allowed && !preview && (
+          <button type="button" className="btn" disabled={busy} onClick={() => void act('review')}>
+            核對匿名內容
+          </button>
+        )}
+        {preview && (
+          <div className="case-review">
+            <strong>{preview.fields.title}</strong>
+            <p>{preview.fields.description}</p>
+            <p>{preview.fields.body}</p>
+            <small>
+              {preview.fields.slug}
+              {preview.fields.featured ? ' · 精選' : ''}
+            </small>
+            {preview.eligible && (
+              <>
+                <label className="entry-check">
+                  <input type="checkbox" checked={checked} onChange={(e) => check(e.target.checked)} />
+                  我已核對匿名內容、來源及披露權限，同意開放這份案例的匯出。
+                </label>
+                <button
+                  type="button"
+                  disabled={busy || !checked}
+                  className="btn primary"
+                  onClick={() => void act('approve')}
+                >
+                  批准匿名案例
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {site.visibility === 'public' && (
+          <button type="button" className="btn" disabled={busy} onClick={() => void act('revoke')}>
+            撤回批准
+          </button>
+        )}
         <button
-          disabled={!allowed}
+          disabled={!allowed || busy}
           className="btn primary"
           onClick={async () => {
             try {
@@ -392,7 +537,9 @@ function SourceDetail({ id }: { id: string }) {
       <>
         <h2>{issue.code} · 待確認</h2>
         <p>{issue.description}</p>
-        <FileRef path={'00-governance/decisions.md#' + id.toLowerCase()} />
+        <RecordRef id={id} />
+        <EditRecord key={id} initial={{ kind: 'resolve', id, answer: '' }} label="記錄處理結果" />
+        {data.profileGaps.includes(id) && <DetailLink name="個人檔" onClick={() => go('settings')} />}
         {data.sites
           .filter((s) => s.gaps.includes(id))
           .map((s) => (
@@ -405,7 +552,9 @@ function SourceDetail({ id }: { id: string }) {
           ))}
       </>
     )
-  const doc = [...data.pending, ...data.academics, ...data.reviews, ...data.guides].find((r) => r.id === id)
+  const doc = [...data.pending, ...data.employers, ...data.academics, ...data.reviews, ...data.guides].find(
+    (r) => r.id === id,
+  )
   if (!doc) return <p>未找到相應資料。</p>
   const evidence = data.evidence.find((e) => e.id === id)
   if (evidence) return <EvidenceDetail id={id} />
@@ -413,18 +562,15 @@ function SourceDetail({ id }: { id: string }) {
   return (
     <>
       <h2>{doc.title}</h2>
-      <FileRef path={doc.path} />
+      <RecordRef id={doc.id} />
+      <VerifySource id={doc.id} />
       {'status' in doc && <Badge>{reviewLabels[doc.status]}</Badge>}
       {guide && guide.claims.length > 0 && (
         <Block label="面試例子與履歷原句">
           <ClaimTags ids={guide.claims} />
         </Block>
       )}
-      {data.notes[id] ? (
-        <Notes text={data.notes[id]} />
-      ) : (
-        <p>請在所列 Markdown 檔核對資料及來源，確認後再更新狀態。</p>
-      )}
+      {data.notes[id] ? <Notes text={data.notes[id]} /> : <p>此紀錄沒有補充筆記，請核對相關任職與原句。</p>}
       {data.jobs
         .filter((j) => j.employerId === id)
         .map((j) => (
@@ -433,7 +579,6 @@ function SourceDetail({ id }: { id: string }) {
       {data.projects.some((p) => p.id === id) && (
         <DetailLink name="查看項目" onClick={() => inspect('project', id)} />
       )}
-      {doc.path.includes('/catalog.md') && <DetailLink name="查看技能矩陣" onClick={() => go('skills')} />}
     </>
   )
 }
@@ -465,7 +610,7 @@ function content({ type, id }: Panel, projects: Project[]) {
     case 'evidence':
       return <EvidenceDetail id={id} />
     case 'website':
-      return <SiteDetail id={id} />
+      return <SiteDetail key={id} id={id} />
   }
 }
 export function Inspector({

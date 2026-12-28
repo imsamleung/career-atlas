@@ -1,244 +1,217 @@
-import { describe, it, expect } from 'vitest'
-import { unlinkSync, renameSync } from 'node:fs'
+import { it, describe, expect } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { readFileSync, statSync, symlinkSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Library } from '../src/core/library.ts'
-import { snapshot } from '../src/core/snapshot.ts'
-import { requireValid } from '../src/core/checks.ts'
-import { resumeData } from '../src/core/selection.ts'
-import { compose } from '../src/shared/compose.ts'
-import { git } from '../src/core/history.ts'
-import { template } from '../src/core/reader.ts'
-import { release, siteBundle } from '../src/core/disclosure.ts'
-import { newProject, manifest, saveIndex } from '../src/core/writing.ts'
-import { fixture } from './fixture.ts'
+import { backup, restore } from '../src/storage/backup.ts'
+import { Workspace, ready, readRecovery } from '../src/storage/workspace.ts'
+import {
+  recordPreview,
+  recordSave,
+  saveVersion,
+  versionFile,
+  reviewCase,
+  setApproval,
+  application,
+} from '../src/service.ts'
+import { siteBundle, release } from '../src/core/disclosure.ts'
+import { example, fixture, temporary, sample, revise, add } from './fixture.ts'
 
-const source = '03-projects/north/ls-title-search.md'
-const site = '09-website/example.md'
+function approve(store: Workspace) {
+  const state = store.read()
+  const { digest, eligible } = reviewCase(state, state.stamp, 'catalogue')
+  expect(eligible).toBe(true)
+  setApproval(store, state.stamp, 'catalogue', digest)
+}
+function publicItems(store: Workspace) {
+  const state = store.read()
+  return siteBundle(ready(state), state.approvals).projects
+}
 
-describe('本機版本與網站審批', () => {
-  it('即使舊紀錄已移除也不重用曾經提交的代號', () => {
-    const { dir, commit } = fixture()
-    git(dir, 'init', '-q')
-    const path = newProject(new Library(dir), 'role-north-java', 'PA', 'portal')
-    commit()
-    unlinkSync(join(dir, path))
-    commit()
-    expect(() => newProject(new Library(dir), 'role-haven-intern', 'PA', 'second')).toThrow('曾用於')
-  })
-  it('也保留舊檔名的項目代號與僱主原句前綴', () => {
-    const { dir, commit, write } = fixture()
-    git(dir, 'init', '-q')
-    const project = '03-projects/old-title.md'
-    const employer = '02-employment/old-role.md'
-    write(project, '---\ncode: "ZA"\n---\n')
-    write(
-      employer,
-      '| **ZB1** | Example | — |\n|**ZC1**|Example|—|\n  |   **ZD1** | Example | — |\n- **ZE1** Example',
-    )
-    commit()
-    for (const path of [project, employer]) unlinkSync(join(dir, path))
-    commit()
-    const db = new Library(dir)
-    for (const code of ['ZA', 'ZB', 'ZC', 'ZD', 'ZE'])
-      expect(() => newProject(db, 'role-haven-intern', code, 'portal')).toThrow('曾用於')
-    expect(newProject(db, 'role-haven-intern', 'ZBC', 'portal')).toMatch(/zbc-portal.md$/)
-  })
-  it('忽略規則不能令證據在還原時消失，也不會自動加入私密資料', () => {
-    const { dir, write, commit } = fixture()
-    git(dir, 'init', '-q')
-    write('.gitignore', '06-evidence/ls-search-performance.md\n01-profile/contact.md\n')
-    commit()
-    const save = () => manifest(new Library(dir, 'application'), 'system-analyst', 'resume', ['LS6'])
-    expect(git(dir, 'status', '--porcelain')).toBe('')
-    expect(save).toThrow('ls-search-performance.md 未收錄')
-    expect(git(dir, 'ls-files', '--', '06-evidence/ls-search-performance.md', '01-profile/contact.md')).toBe(
-      '',
-    )
-    write('.gitignore', '01-profile/contact.md\n')
-    commit()
-    expect(save().text).toContain('LS6')
-  })
-  it('緊貼或留白的表格可由乾淨副本還原，既有版本不能換成其他有效原句', () => {
-    const { dir, write, edit, commit } = fixture()
-    git(dir, 'init', '-q')
-    edit(source, '| **LS6** |', '  |**LS6**|')
-    edit(source, '| **LS7** |', '|    **LS7**    |')
-    const ref = commit()
-    const db = new Library(dir, 'application')
-    const target = 'system-analyst'
-    const ids = ['LS6', 'LS7']
-    const saved = manifest(db, target, 'resume', ids)
-    expect(() => manifest(db, target, 'resume', ['EV4', 'EV7'])).toThrow('擇一')
-    write(saved.path, saved.text)
-    commit()
-    const restored = join(fixture().dir, 'copy')
-    git(dir, 'clone', '-q', '--no-local', dir, restored)
-    const copy = new Library(restored)
-    const selection = copy.one('cv-version')
-    expect(selection.source_revision).toBe(ref)
-    expect(compose(resumeData(copy), selection.format, target, selection.bullet_ids)).toEqual(
-      compose(resumeData(db), 'resume', target, ids),
-    )
-    edit(saved.path, '- LS7', '- LS8')
-    expect(() => new Library(dir)).toThrow('不可改寫')
-    commit()
-    expect(() => new Library(dir)).toThrow('不可改寫')
-  })
-  it('來源搬檔前後都可按固定 ID 追溯', () => {
-    const { dir, commit, read, write } = fixture()
-    git(dir, 'init', '-q')
-    const old = '03-projects/previous.md'
-    renameSync(join(dir, source), join(dir, old))
-    const before = commit()
-    renameSync(join(dir, old), join(dir, source))
-    const after = commit()
-    const db = new Library(dir)
-    for (const revision of [before, after]) {
-      expect(db.history.project(revision, db.projects.get('LS')!)).toBe(read(source))
-      const item = db.positions.get('system-analyst')!
-      const copy = template(dir, 'cv-version')
-        .replace('replace-resume-YYYY-MM-DD', 'system-analyst-resume-2026-12-27')
-        .replace('position-replace', item.id)
-        .replace('source_revision: null', 'source_revision: ' + revision)
-        .replace('selected_on: null', 'selected_on: "2026-12-27"')
-        .replace('bullet_ids: []', 'bullet_ids: [LS6]')
-      const stored = '08-cv/system-analyst-resume-2026-12-27-v01.md'
-      write(stored, copy)
-      expect(new Library(dir).one('cv-version').source_revision).toBe(revision)
-    }
-  })
-  it('選材版本從 v01 遞增，保留提交時的事實並拒絕未提交來源', () => {
-    const { dir, commit, write, edit } = fixture()
-    git(dir, 'init', '-q')
-    const ref = commit()
-    const db = new Library(dir, 'application')
-    const create = () =>
-      manifest(db, 'system-analyst', 'resume', ['EV1', 'LS6'], new Date('2026-12-26T19:00:00Z'))
-    const first = create()
-    expect(first.path).toBe('08-cv/system-analyst-resume-2026-12-27-v01.md')
-    write(first.path, first.text)
-    expect(create().path).toBe(first.path.replace('v01', 'v02'))
-    edit(source, 'Improved title search', 'Refined title search')
-    expect(create).toThrow('來源變更')
-    expect(new Library(dir).one('cv-version').source_revision).toBe(ref)
-    edit(first.path, '- LS6', '- ZZ99')
-    expect(() => new Library(dir)).toThrow('歷史')
-  })
-  it('刪除已提交的清單後不重用舊版號，並繼續讀取舊式條列原句', () => {
-    const { dir, read, write, commit } = fixture()
-    git(dir, 'init', '-q')
-    const original = read(source)
-    write(
-      source,
-      original.replace(/## CV bullets[\s\S]*/, '## CV bullets\n\n- **LS6** Search performance.\n'),
-    )
-    const legacy = commit()
-    write(source, original)
-    commit()
-    const create = () =>
-      manifest(
-        new Library(dir, 'application'),
-        'system-analyst',
-        'resume',
-        ['LS6'],
-        new Date('2026-12-26T19:00:00Z'),
-      )
-    const first = create()
-    write(first.path, first.text.replace(/source_revision: [0-9a-f]+/, 'source_revision: ' + legacy))
-    commit()
-    expect(new Library(dir).one('cv-version').source_revision).toBe(legacy)
-    unlinkSync(join(dir, first.path))
-    commit()
-    expect(create().path).toBe(first.path.replace('v01', 'v02'))
-  })
-  it('只輸出送審文字、批准資料及原始來源均符合的網站案例', () => {
-    const { dir, write, read, commit } = fixture()
-    git(dir, 'init', '-q')
-    const ref = commit()
-    const draft =
-      template(dir, 'website-project')
-        .replace('slug: replace', 'slug: example')
-        .replace('project-xx', 'project-ls')
-        .replace('bullet_ids: []', 'bullet_ids: [LS6]')
-        .replace('source_revision: null', 'source_revision: ' + ref) +
-      '\n\nAnonymous work.\nAdditional context.\n'
-    const get = () => release(new Library(dir, 'site'), 'example')
-    const bundle = () => siteBundle(new Library(dir, 'site'))
-    const view = () => snapshot(new Library(dir, 'dashboard'))
-    const state = () => view().sites.find((p) => p.slug === 'example')
-    write(site, draft)
-    expect(bundle()).toEqual({ version: 1, projects: [] })
-    expect(() => siteBundle(new Library(dir, 'dashboard'))).toThrow('網站讀取範圍')
-    expect(get).toThrow('未獲公開批准')
-    write(site, draft.replace('private', 'public-review'))
-    const review = commit()
-    expect(get).toThrow('未獲公開批准')
-    expect(bundle().projects).toEqual([])
-    const approved = draft
-      .replace('draft', 'user-confirmed')
-      .replace('private', 'public')
-      .replace('reviewed_on: null', 'reviewed_on: "2026-12-27"')
-      .replace('[L02]', '[]')
-      .replace('reviewed_revision: null', 'reviewed_revision: ' + review)
-    write(site, approved)
-    expect(get).toThrow('未提交')
-    expect(() => requireValid(new Library(dir))).toThrow('未提交')
-    expect(bundle).toThrow('未提交')
-    expect(state()).toMatchObject({ ready: false, current: true, issue: expect.stringContaining('未提交') })
-    expect(view().health[0].ok).toBe(false)
-    saveIndex(new Library(dir))
-    commit()
-    expect(requireValid(new Library(dir))).toContain('通過')
-    expect(Object.keys(get())).toEqual(['slug', 'title', 'description', 'featured', 'body'])
-    expect(get().body).toContain('Anonymous work.\nAdditional context.')
-    expect(JSON.stringify(get())).not.toContain(ref)
-    expect(bundle()).toEqual({ version: 1, projects: [get()] })
-    expect(state()).toMatchObject({ ready: true, current: true })
-    write(site, approved.replaceAll('\n', '\r\n'))
-    expect(bundle).toThrow('換行格式')
-    expect(state()?.ready).toBe(false)
-    expect(() => requireValid(new Library(dir))).toThrow('換行格式')
-    write(site, approved)
-    expect(JSON.stringify(bundle())).not.toMatch(
-      /\.md|project-ls|LS6|public-review|private_terms|source_revision/,
-    )
-    for (const leak of [
-      'Pebble',
-      'North Archive',
-      'North\nArchive',
-      'North \r\n  Archive',
-      'Peb\nble',
-      'North\u200b Archive',
-      'private@example.invalid',
-      'https://example.invalid',
-      'LS6',
-      '50%',
-    ]) {
-      write(site, approved + leak)
-      expect(() => new Library(dir, 'site')).toThrow()
-    }
-    write(site, approved + 'Different wording')
-    commit()
-    expect(get).toThrow('送審版本')
-    expect(state()).toMatchObject({ ready: false, current: true, issue: expect.stringContaining('送審版本') })
-    write(site, approved)
-    commit()
-    write(source, read(source) + '\nUpdated source\n')
-    expect(get).toThrow('上游資料')
-    expect(bundle).toThrow('上游資料')
-    expect(state()).toMatchObject({
-      ready: false,
-      current: false,
-      issue: expect.stringContaining('上游資料'),
+describe('Immutable editions and explicit publication', () => {
+  it('keeps previous content and ordered selections independently of a renamed record', () => {
+    const db = fixture(example())
+    const before = db.read()
+    const original = saveVersion(db, before.stamp, 'outreach', 'resume')
+    const saved = db.versions()[0]
+    expect(db.read().stamp).toBe(before.stamp)
+    const edit = { kind: 'claim', id: 'OC1', text: 'Revised reading programme.' }
+    const { digest } = recordPreview(before, before.stamp, 'edit', edit)
+    recordSave(db, before.stamp, 'edit', edit, digest)
+    expect(versionFile(db.version(saved.id))).toEqual(original)
+    expect(original.text).not.toContain('Revised reading')
+    expect(db.version(saved.id)).toMatchObject({
+      source: before.stamp,
+      ids: ['OC1'],
+      packet: { name: 'Alex Taylor' },
     })
-    expect(() => new Library(dir)).toThrow('上游資料')
-    write(source, read(source).replace('\nUpdated source\n', ''))
-    write(site, draft)
-    saveIndex(new Library(dir))
-    commit()
-    expect(get).toThrow('未獲公開批准')
-    expect(bundle().projects).toEqual([])
-    expect(state()?.ready).toBe(false)
-    expect(requireValid(new Library(dir))).toContain('通過')
+    expect(() => saveVersion(db, before.stamp, 'outreach', 'resume')).toThrow('已更新')
+    const next = saveVersion(db, db.read().stamp, 'outreach', 'resume')
+    expect(next.text).toContain('Revised reading programme')
+    expect(db.versions()).toHaveLength(2)
+    expect(next.filename).not.toBe(original.filename)
+    expect(() => db.version('unknown')).toThrow('找不到')
+  })
+  it('rejects inconsistent selections before any version is stored', () => {
+    const db = fixture()
+    const s = db.read()
+    for (const ids of [[], ['LS6', 'LS6'], ['EV4', 'EV7'], ['ZX11']]) {
+      expect(() =>
+        application(db, { key: 'system-analyst', format: 'cv', ids, stamp: s.stamp, output: 'version' }),
+      ).toThrow()
+    }
+    expect(db.versions()).toEqual([])
+  })
+  it('rejects stale, altered and revoked proofs and exposes exactly the reviewed fields', () => {
+    const db = fixture()
+    const s = db.read()
+    const proof = reviewCase(s, s.stamp, 'catalogue')
+    expect(publicItems(db)).toEqual([])
+    expect(() => release(ready(s), s.approvals, 'catalogue')).toThrow('批准')
+    expect(() => setApproval(db, s.stamp, 'catalogue', '0'.repeat(64))).toThrow('無法批准')
+    approve(db)
+    expect(publicItems(db)).toEqual([proof.fields])
+    expect(Object.keys(proof.fields).sort()).toEqual(['body', 'description', 'featured', 'slug', 'title'])
+    expect(() => setApproval(db, s.stamp, 'catalogue', null)).toThrow('已更新')
+    const current = db.read()
+    setApproval(db, current.stamp, 'catalogue', null)
+    expect(publicItems(db)).toEqual([])
+    expect(() => setApproval(db, db.read().stamp, 'catalogue', null)).toThrow('尚未批准')
+  })
+  it('does not transfer permission on a private export, duplicate merge keeps local consent', () => {
+    const db = fixture()
+    approve(db)
+    const state = db.read()
+    const data = ready(state).data
+    const second = fixture(data)
+    expect(publicItems(second)).toEqual([])
+    add(db, data)
+    expect(db.read().stamp).toBe(state.stamp)
+    expect(publicItems(db)).toHaveLength(1)
+  })
+  it('gating is scoped to the reviewed project, source, profile and evidence', () => {
+    const store = fixture()
+    approve(store)
+    revise(store, (d) => {
+      d.guides[0].notes = 'Reviewed privately.'
+    })
+    expect(publicItems(store)).toHaveLength(1)
+    const prior = store.read()
+    revise(store, (d) => {
+      d.evidence.find((e) => e.id === 'result-search')!.notes = 'Reviewed using different records.'
+    })
+    const next = store.read()
+    expect(next.approvals).toEqual([])
+    expect(() => release(ready(next), prior.approvals, 'catalogue')).toThrow('重新審批')
+    approve(store)
+    revise(store, (d) => {
+      d.claims.find((c) => c.id === 'LS6')!.text = 'Reviewed catalogue behaviour.'
+    })
+    expect(publicItems(store)).toEqual([])
+    approve(store)
+    revise(store, (d) => {
+      d.profile.name = 'A New Name'
+    })
+    expect(publicItems(store)).toEqual([])
+  })
+  it('blocks incomplete approvals and still permits normal private review', () => {
+    const doc = sample()
+    doc.projects.find((p) => p.id === 'project-ls')!.status = 'needs-confirmation'
+    const db = fixture(doc)
+    const s = db.read()
+    const proof = reviewCase(s, s.stamp, 'catalogue')
+    expect(proof.eligible).toBe(false)
+    expect(proof.fields.body).toContain('Readers')
+    expect(() => setApproval(db, s.stamp, 'catalogue', proof.digest)).toThrow('無法批准')
+  })
+})
+
+describe('Backup and independent recovery', () => {
+  it('restores the private records and byte-identical editions, rotates identity and drops approvals', () => {
+    const dir = temporary()
+    const source = fixture(sample(), join(dir, 'source'))
+    approve(source)
+    const s = source.read()
+    const original = saveVersion(source, s.stamp, 'system-analyst', 'cv')
+    saveVersion(source, s.stamp, 'java-backend', 'resume', ['LO3', 'BK6', 'BK10'])
+    const a = backup(source, s.stamp)
+    const b = backup(source, s.stamp)
+    expect(a.path).not.toBe(b.path)
+    expect(a.versions).toBe(2)
+    if (process.platform !== 'win32') expect(statSync(a.path).mode & 0o777).toBe(0o600)
+    revise(source, (d) => {
+      d.profile.name = 'Later Name'
+    })
+    const destination = join(dir, 'restored')
+    const saved = readFileSync(a.path)
+    const result = restore(a.path, destination)
+    expect(result.versions).toBe(2)
+    const restored = fixture(null, destination)
+    const state = restored.read()
+    expect(ready(state).data).toEqual(ready(s).data)
+    expect(ready(source.read()).data.profile.name).toBe('Later Name')
+    expect(state.approvals).toEqual([])
+    expect(state.id).not.toBe(s.id)
+    expect(state.stamp).not.toBe(s.stamp)
+    expect(restored.versions()).toEqual(source.versions())
+    expect(versionFile(restored.version(source.versions()[1].id))).toEqual(original)
+    expect(() => restore(a.path, destination)).toThrow('目標已存在')
+    expect(readFileSync(a.path)).toEqual(saved)
+  })
+  it('only restores into a blank database and rolls the whole snapshot back if one edition fails', () => {
+    const source = fixture(example())
+    const s = source.read()
+    saveVersion(source, s.stamp, 'outreach', 'resume')
+    const version = source.version(source.versions()[0].id)
+    const staging = fixture(null)
+    const before = staging.read()
+    expect(() => staging.restoreSnapshot(ready(s), [version, version])).toThrow()
+    expect(staging.versions()).toEqual([])
+    expect(staging.read()).toEqual(before)
+    staging.restoreSnapshot(ready(s), [version])
+    const restored = staging.read()
+    expect(restored.revision).toBe(1)
+    expect(staging.version(version.id)).toEqual(version)
+    expect(() => staging.restoreSnapshot(ready(s), [])).toThrow('全新工作區')
+    expect(staging.read().stamp).toBe(restored.stamp)
+  })
+  it('requires a matching stamp and a dedicated backup directory', () => {
+    const root = temporary()
+    const store = fixture(example(), root)
+    expect(() => backup(store, 'bad')).toThrow('已更新')
+    mkdirSync(join(root, 'elsewhere'))
+    symlinkSync(join(root, 'elsewhere'), join(root, 'backups'), 'dir')
+    expect(() => backup(store, store.read().stamp)).toThrow('符號連結')
+    const temp = fixture()
+    expect(() => backup(temp, temp.read().stamp)).toThrow('示範')
+  })
+  it('rejects damaged, unsupported and foreign backups and never overwrites a target', () => {
+    const dir = temporary()
+    const bad = join(dir, 'bad.sqlite')
+    const target = join(dir, 'target')
+    writeFileSync(bad, 'Not a backup')
+    expect(() => restore(bad, target)).toThrow('備份')
+    const db = fixture(example(), join(dir, 'source'))
+    const { path } = backup(db, db.read().stamp)
+    const raw = new DatabaseSync(path)
+    raw.exec('PRAGMA user_version=999')
+    raw.close()
+    expect(() => restore(path, target)).toThrow('版本')
+    const foreign = join(dir, 'foreign.sqlite')
+    new DatabaseSync(foreign).close()
+    expect(() => restore(foreign, target)).toThrow('並非 Atlas')
+    expect(() => restore(path, 'relative')).toThrow('絕對路徑')
+    expect(() => new Workspace(join(dir, 'source', 'workspace.sqlite'))).toThrow()
+    expect(() => statSync(target)).toThrow()
+  })
+  it('detects valid JSON with modified edition contents before publication or restore', () => {
+    const dir = temporary()
+    const store = fixture(example(), join(dir, 'workspace'))
+    saveVersion(store, store.read().stamp, 'outreach', 'resume')
+    const { path } = backup(store, store.read().stamp)
+    const raw = new DatabaseSync(path)
+    raw.exec("UPDATE editions SET content=json_set(content,'$.packet.name','Replaced')")
+    raw.close()
+    expect(() => readRecovery(path)).toThrow('版本的內容不符')
+    expect(() => restore(path, join(dir, 'new'))).toThrow('版本的內容不符')
   })
 })

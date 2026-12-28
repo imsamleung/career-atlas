@@ -112,7 +112,7 @@ export function Overview() {
   if (!jobs.length)
     return (
       <>
-        <Heading title="職涯總覽" description="建立經歷庫後，可以逐步補充資料。" />
+        <Heading title="職涯總覽" description="從一段任職開始，逐步整理你的經歷。" />
         <NextStep />
         <div className="overview-bottom">
           <section className="panel">
@@ -147,7 +147,7 @@ export function Overview() {
               <blockquote>
                 Coordinated weekend workshops with local artists for first-time visitors.
               </blockquote>
-              <small>寫法示例，沒有加入你的經歷庫。</small>
+              <small>寫法示例，沒有加入你的工作區。</small>
             </div>
           </section>
         </div>

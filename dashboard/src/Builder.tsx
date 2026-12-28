@@ -1,3 +1,4 @@
+import { EditRecord } from './Editing.tsx'
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
@@ -99,7 +100,7 @@ export function Paper({ packet: p }: { packet: Packet }) {
   )
 }
 
-type Output = 'markdown' | 'json' | 'manifest'
+type Output = 'markdown' | 'json' | 'version'
 
 // Set the title before handing off to Chrome (filename) and for native
 // browser print events (PDF metadata). Either path may end in cancellation.
@@ -223,8 +224,19 @@ async function copyChecked(text: Promise<string>) {
 }
 
 export function Builder({ all }: { all: boolean }) {
-  const { data, choice, setChoice, selectVersion, toast, capture, stale, pauseOutput, reload, busy } =
-    useAtlas()
+  const {
+    data,
+    choice,
+    setChoice,
+    selectVersion,
+    toast,
+    capture,
+    stale,
+    pauseOutput,
+    reload,
+    refresh,
+    busy,
+  } = useAtlas()
   const [query, search] = useState('')
   const [filter, setFilter] = useState(all ? 'all' : 'chosen')
   const [menu, showMenu] = useState(false)
@@ -306,16 +318,23 @@ export function Builder({ all }: { all: boolean }) {
         const file = await validated
         if (signal.aborted) return
         if (output === 'print') printApplication()
-        else {
+        else if (output === 'version') {
+          if (await refresh())
+            toast(
+              data.location === 'demo'
+                ? '版本已暫存，示範服務結束後清除。'
+                : '已保存私人版本。可在「資料管理」查閱或下載。',
+            )
+        } else {
           fileText(file.filename, file.text)
-          toast(output === 'manifest' ? '清單已下載，核對後可存入經歷庫的 08-cv/' : '履歷草稿已下載')
+          toast('已送出履歷草稿下載要求')
         }
       }
     } catch (e) {
       if (signal.aborted) return
       if (
         e instanceof RequestError &&
-        (output !== 'manifest' || /重新載入|資料已更新|經歷庫已變更/.test(e.message))
+        (output !== 'version' || /重新載入|資料已更新|工作區已變更/.test(e.message))
       )
         pauseOutput(e.message)
       else if (output === 'copy') warn('未能複製，請檢查本機連線及剪貼簿權限，或下載 Markdown。')
@@ -369,8 +388,8 @@ export function Builder({ all }: { all: boolean }) {
               <div className="download-menu">
                 <button onClick={() => void save('markdown')}>英文履歷 · Markdown</button>
                 <button onClick={() => void save('json')}>排版資料 · JSON</button>
-                <button disabled={!data.versioned} onClick={() => void save('manifest')}>
-                  {data.versioned ? '私人選材清單' : '選材清單需 Git 歷史'}
+                <button onClick={() => void save('version')}>
+                  {data.location === 'demo' ? '暫存示範版本' : '保存私人版本'}
                 </button>
               </div>
             )}
@@ -450,6 +469,13 @@ export function Builder({ all }: { all: boolean }) {
           還原預設
         </button>
       </div>
+      <div className="position-edit">
+        <EditRecord
+          key={p.key}
+          initial={{ kind: 'position', id: p.key, title: p.title, summary: p.summary }}
+          label="編輯方向與簡介"
+        />
+      </div>
       <div className="segments mobile-build">
         <button aria-pressed={mobile === 'edit'} onClick={() => showMobile('edit')}>
           <Settings2 size={15} />
@@ -491,7 +517,7 @@ export function Builder({ all }: { all: boolean }) {
               <p>
                 箭嘴調整原句的優先次序。成稿依任期排列，再按項目分組。可切換方向及版本比較，關閉或重新整理分頁前請匯出選材。
               </p>
-              <Notes text={data.notes['position-' + p.key]} />
+              <Notes text={data.notes[p.key]} />
             </details>
           </div>
           <div className="pick-list">

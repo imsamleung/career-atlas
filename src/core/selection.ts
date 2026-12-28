@@ -1,5 +1,5 @@
 import { byRecent, type Library } from './library.ts'
-import { roleIds, type Doc } from './schema.ts'
+import { projectTitle, roleIds, type Profile } from './schema.ts'
 import {
   period,
   shortDate,
@@ -9,62 +9,59 @@ import {
   type ResumeData,
 } from '../shared/model.ts'
 
-export function reference({ id, title, path, status, gaps }: Doc): Reference {
-  return { id, title, path, status, gaps }
+export function reference({ id, title, status, gaps }: Reference): Reference {
+  return { id, title, status, gaps }
 }
 
 // The application data set is reusable by the CLI and the private browser. Only
 // compose() creates the narrower packet that is suitable for a job application.
 export function resumeData(db: Library): ResumeData {
-  const profile = db.one('profile')
+  const profile = db.data.profile
   const warnings = new Set<string>(),
     blockers = new Set<string>()
-  const review = (doc: Doc) => {
-    if (doc.status === 'draft' || doc.gaps.length) blockers.add(doc.path + ' 資料尚未確定')
-    if (doc.status === 'needs-confirmation') warnings.add(doc.path + ' 待本人覆核')
+  const review = (doc: Pick<Profile, 'status' | 'gaps'> & { id?: string }) => {
+    if (doc.status === 'draft' || doc.gaps.length) blockers.add((doc.id ?? '個人檔') + ' 資料尚未確定')
+    if (doc.status === 'needs-confirmation') warnings.add((doc.id ?? '個人檔') + ' 待本人覆核')
   }
   review(profile)
-  const education = db
-    .of('education')
-    .sort(byRecent)
-    .map((school) => {
-      review(school)
-      const awards = school.cv_award_ids.map((id) => {
-        const award = db.record(id, 'achievement')
-        const project = db.record(award.subject_id, 'academic-project')
-        review(award)
-        review(project)
-        if (!['verified', 'corroborated'].includes(award.evidence_status))
-          blockers.add(award.path + ' 獎項證據待核')
-        const year = award.award_year!
-        const name = award.event_name!
-        const event = name.includes(year) ? name : name + ' ' + year
-        return `${award.title} (${award.recipient_type}) for ${project.title} at the ${event}.`
-      })
-      const { start_date: start, end_date: end } = school
-      return {
-        school: school.title,
-        qualification: school.qualification,
-        period:
-          start && end
-            ? period({ start, end, ongoing: false })
-            : end
-              ? shortDate(end)
-              : start
-                ? 'Started ' + shortDate(start)
-                : null,
-        results: [
-          school.classification,
-          school.cgpa ? 'CGPA ' + school.cgpa.replaceAll(' ', '') : null,
-        ].filter((v): v is string => !!v),
-        awards,
-      }
+  const education = [...db.data.education].sort(byRecent).map((school) => {
+    review(school)
+    const awards = school.cv_award_ids.map((id) => {
+      const award = db.data.evidence.find((d) => d.id === id)!
+      const project = db.data.academics.find((p) => p.id === award.subject_id)!
+      review(award)
+      review(project)
+      if (!['verified', 'corroborated'].includes(db.evidenceLevel(award)))
+        blockers.add(award.id + ' 獎項證據待核')
+      const year = award.award_year!
+      const name = award.event_name!
+      const event = name.includes(year) ? name : name + ' ' + year
+      return `${award.title} (${award.recipient_type}) for ${project.title} at the ${event}.`
     })
+    const { start_date: start, end_date: end } = school
+    return {
+      school: school.title,
+      qualification: school.qualification,
+      period:
+        start && end
+          ? period({ start, end, ongoing: false })
+          : end
+            ? shortDate(end)
+            : start
+              ? 'Started ' + shortDate(start)
+              : null,
+      results: [school.classification, school.cgpa ? 'CGPA ' + school.cgpa.replaceAll(' ', '') : null].filter(
+        (v): v is string => !!v,
+      ),
+      awards,
+    }
+  })
   return {
-    name: profile.title,
-    languages: db.languages.map(([name, level]) => `${name} (${level.toLowerCase()})`),
+    name: profile.name,
+    languages: profile.languages.map(({ name, level }) => `${name} (${level.toLowerCase()})`),
     jobs: db.jobs.map((r) => ({
       id: r.id,
+      originalTitle: r.title,
       title: r.title + engagementSuffix(r.engagement),
       company: r.employer.title,
       employerId: r.employer.id,
@@ -87,7 +84,7 @@ export function resumeData(db: Library): ResumeData {
       approximate: !!p.approximate_launch_month,
       skills: db.projectSkills(p),
       background: p.context_skill_ids,
-      review: db.reviews.get(p.id),
+      review: p.review_id ?? undefined,
       role: p.project_role ?? null,
     })),
     skills: [...db.skills.values()].map(({ id, name, group }) => ({ id, name, group })),
@@ -97,15 +94,15 @@ export function resumeData(db: Library): ResumeData {
       skills,
       sourceId: work.id,
       roleId: role?.id ?? null,
-      title: work.type === 'project' ? (work.cv_titles_by_role[role?.id ?? ''] ?? work.cv_title) : null,
+      title: work.type === 'project' ? projectTitle(work, role.id) : null,
       status: work.status,
-      path: work.path,
       blocked: db.blocked(id),
+      measured: db.evidence(id).some((e) => e.measurement?.claim_id === id),
       reviewNotes: db.evidence(id).flatMap((e) => {
-        if (e.status !== 'user-confirmed') return [e.path + ' 待本人覆核']
+        if (e.status !== 'user-confirmed') return [e.id + ' 待本人覆核']
         const level = db.evidenceLevel(e)
         if (['pending-review', 'needs-confirmation'].includes(level))
-          return [e.path + ' ' + evidenceLabels[level]]
+          return [e.id + ' ' + evidenceLabels[level]]
         return []
       }),
       exclusive: [
@@ -120,11 +117,12 @@ export function resumeData(db: Library): ResumeData {
     positions: [...db.positions].map(([key, p]) => ({
       key,
       title: p.title,
-      primary: p.bullet_ids,
-      extra: p.cv_extra_ids,
-      alternatives: p.alternative_bullet_ids,
+      primary: p.primary,
+      extra: p.extra,
+      alternatives: p.alternatives,
       skills: p.skill_ids,
       summary: p.summary,
+      summaryPending: !!p.summary && p.status !== 'user-confirmed',
       supports: p.summary_ids,
       gaps: p.gaps,
     })),

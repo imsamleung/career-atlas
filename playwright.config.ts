@@ -29,7 +29,7 @@ export default defineConfig({
     video: 'off',
   },
   webServer: {
-    command: 'node --import tsx test/serve.ts',
+    command: 'node test/serve.ts',
     gracefulShutdown: { signal: 'SIGTERM', timeout: 3000 },
     env: { PORT: port },
     url: baseURL,

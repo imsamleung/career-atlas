@@ -1,8 +1,6 @@
 import type { Library } from './library.ts'
-import { validatePage } from './disclosure.ts'
-import { distinct, ensure, roleIds, slug, stem, type Doc } from './schema.ts'
-import { localTarget } from './reader.ts'
-
+import { validateCase } from './disclosure.ts'
+import { distinct, ensure, roleIds, normalized, type Entity, type Project } from './schema.ts'
 export function validatePeriod(record: { start_date: string | null; end_date: string | null }, path: string) {
   const { start_date: start, end_date: end } = record
   ensure(!start || !end || end >= start.slice(0, end.length), `${path} 起訖日期倒置`)
@@ -22,7 +20,7 @@ export function overlaps(a: Period, b: Period) {
     day(a.start_date, false) <= day(b.end_date, true) && day(b.start_date, false) <= day(a.end_date, true)
   )
 }
-function checkParticipation(project: Doc<'project'>, jobs: Period[]) {
+function checkParticipation(project: Project, jobs: Period[]) {
   const ranges = jobs
     .map((r) => ({ start: day(r.start_date, false), end: day(r.end_date, true) }))
     .sort((a, b) => a.start - b.start)
@@ -32,7 +30,7 @@ function checkParticipation(project: Doc<'project'>, jobs: Period[]) {
     if (last && range.start <= last.end + 1) last.end = Math.max(last.end, range.end)
     else windows.push(range)
   }
-  const path = project.path
+  const path = project.id
   for (const phase of [project, project.core_phase]) {
     if (!phase) continue
     validatePeriod(phase, path)
@@ -62,15 +60,10 @@ function checkParticipation(project: Doc<'project'>, jobs: Period[]) {
       `${path} 核心階段超出參與日期`,
     )
 }
-export function validateProject(db: Library, p: Doc<'project'>) {
-  const path = p.path
+export function validateProject(db: Library, p: Project) {
+  const path = p.id
   const roles = roleIds(p).map((id) => db.roles.get(id))
   ensure(distinct(roles) && roles.every((r) => r?.employer.id === p.employer_id), `${path} 僱主與職位不符`)
-  const prefix = `03-projects/${p.employer_id.slice('employer-'.length)}/${p.code.toLowerCase()}-`
-  ensure(
-    path.startsWith(prefix) && slug.test(path.slice(prefix.length, -3)),
-    `${path} 應放在 ${prefix}<用途>.md`,
-  )
   db.safe(p.cv_title, path)
   for (const [role, title] of Object.entries(p.cv_titles_by_role)) {
     ensure(roleIds(p).includes(role), `${path} 匿名標題職位歸屬錯誤`)
@@ -87,170 +80,145 @@ export function validateProject(db: Library, p: Doc<'project'>) {
   )
 }
 
-function validateReview(db: Library, record: Doc<'achievement' | 'project'>) {
-  const [ref, anchor] = record.git_review!.split('#')
-  const review = db.record(ref, 'git-review')
-  if (record.type === 'achievement' && db.records.get(record.evidence_ref ?? '')?.type === 'git-review') {
-    ensure(ref === record.evidence_ref, `${record.path} 證據與核對版本不同`)
-    if (['verified', 'corroborated'].includes(record.evidence_status))
-      ensure(
-        review.status === 'user-confirmed' && !review.gaps.length,
-        `${record.path} 核對報告尚未確認或有待辦`,
-      )
-  }
-  const subject = record.type === 'achievement' ? db.records.get(record.subject_id) : record
-  const parts = review.body.split(`<a id="${anchor}"></a>`)
-  const links = [...(parts[1] ?? '').split('<a id=')[0].matchAll(/\]\(([^)]+)\)/g)]
+function validateEvidence(db: Library, d: Entity<'evidence'>) {
+  const owner = db.work.get(d.subject_id)
   ensure(
-    subject && parts.length === 2 && links.some((m) => localTarget(review.path, m[1]).path === subject.path),
-    `${record.path} 核對段落與項目不符`,
+    owner ||
+      db.data.academics.some((p) => p.id === d.subject_id) ||
+      db.data.education.some((p) => p.id === d.subject_id),
+    d.id + ' 找不到所屬紀錄',
   )
-  db.reviews.set(record.id, review.path + '#' + anchor)
-}
-function validateEvidence(db: Library, d: Doc<'achievement'>) {
-  const owner = db.records.get(d.subject_id)
   ensure(
-    owner && ['project', 'employer', 'education', 'academic-project'].includes(owner.type),
-    `${d.path} 找不到所屬紀錄`,
+    d.claim_ids.every((id) => owner && db.claims.get(id)?.work === owner),
+    d.id + ' 原句與證據歸屬不符',
   )
-  const key =
-    owner.type === 'project'
-      ? owner.code.toLowerCase()
-      : owner.type === 'academic-project'
-        ? owner.education_id.slice(10)
-        : stem(owner.path)
-  ensure(stem(d.path).startsWith(key + '-'), `${d.path} 檔名應以 ${key}- 開頭`)
-  ensure(
-    d.bullet_ids.every((id) => db.claims.get(id)?.work === owner),
-    `${d.path} 原句與證據歸屬不符`,
-  )
-  ensure((d.evidence_status === 'verified') === !!d.verified_on, `${d.path} 核實狀態與日期不符`)
+  ensure((d.evidence_status === 'verified') === !!d.verified_on, d.id + ' 核實狀態與日期不符')
   const verified = ['verified', 'corroborated'].includes(d.evidence_status)
   if (d.evidence_ref || verified) {
-    const gitSource = db.records.get(d.evidence_ref ?? '')?.type === 'git-review'
-    if (gitSource && verified) ensure(d.git_review, `${d.path} 須以 git_review 指向同一份核對報告的相關段落`)
-    ensure(!verified || d.evidence_ref !== 'owner', `${d.path} 本人陳述不足以用作獨立佐證`)
-    ensure(
-      d.evidence_ref && (db.register.sources.includes(d.evidence_ref) || gitSource),
-      `${d.path} 缺少有效證據來源`,
-    )
+    const review = db.data.reviews.find((r) => r.id === d.evidence_ref)
+    ensure(d.evidence_ref && (review || db.sources.has(d.evidence_ref)), d.id + ' 缺少有效證據來源')
+    ensure(!verified || d.evidence_ref !== 'owner', d.id + ' 本人陳述不足以用作獨立佐證')
+    if (review) {
+      ensure(review.subject_ids.includes(d.subject_id), d.id + ' 核對紀錄與證據歸屬不符')
+      ensure(
+        !verified || (review.status === 'user-confirmed' && !review.gaps.length),
+        d.id + ' 核對報告尚未確認或有待辦',
+      )
+    }
   }
-  ensure(d.evidence_status !== 'disputed' || d.gaps.length > 0, `${d.path} 爭議須有未決事項`)
-  if (d.measurement) {
-    ensure(d.bullet_ids.includes(d.measurement.bullet_id), `${d.path} 量度值必須對應證據列出的原句`)
-  }
+  ensure(d.evidence_status !== 'disputed' || d.gaps.length > 0, d.id + ' 爭議須有未決事項')
+  if (d.measurement)
+    ensure(d.claim_ids.includes(d.measurement.claim_id), d.id + ' 量度值必須對應證據列出的原句')
 }
-function validatePosition(db: Library, d: Doc<'positioning'>) {
-  db.safe(d.title, d.path)
-  const base = [...d.bullet_ids, ...d.cv_extra_ids]
-  const all = [...base, ...d.alternative_bullet_ids]
+function validatePosition(db: Library, d: Entity<'positions'>) {
+  db.safe(d.title, d.id)
+  const base = [...d.primary, ...d.extra]
+  const all = [...base, ...d.alternatives]
+  ensure(distinct(all) && all.every((id) => db.claims.has(id)), d.id + ' 原句重複或不存在')
   ensure(
-    d.bullet_ids.length && distinct(all) && all.every((id) => db.claims.has(id)),
-    `${d.path} 原句缺漏、重複或不存在`,
+    !!d.summary === !!d.summary_ids.length && d.summary_ids.every((id) => d.primary.includes(id)),
+    d.id + ' 英文簡介須有首選原句支持',
   )
-  const mentioned = d.body.match(/\b[A-Z]+\d+\b/g) ?? []
-  ensure(
-    mentioned.every((id) => !db.claims.has(id) || all.includes(id)),
-    `${d.path} 正文含未列入選材的原句`,
-  )
-  ensure(
-    !!d.summary === !!d.summary_ids.length && d.summary_ids.every((id) => d.bullet_ids.includes(id)),
-    `${d.path} 英文簡介須有首選原句支持`,
-  )
-  if (d.summary) db.safe(d.summary, d.path)
+  if (d.summary) db.safe(d.summary, d.id)
   const allowed = new Set<string>()
   for (const id of all) {
     const claim = db.claims.get(id)!
-    for (const key of claim.role?.skill_ids ?? []) allowed.add(key)
+    for (const key of claim.role.skill_ids) allowed.add(key)
     if (claim.work.type === 'project') for (const key of claim.work.skill_ids) allowed.add(key)
     if (base.includes(id))
-      for (const group of claim.work.exclusive_groups) {
-        ensure(group.filter((x) => base.includes(x)).length < 2, `${d.path} 原句須擇一 · ${group.join('、')}`)
-      }
+      for (const group of claim.work.exclusive_groups)
+        ensure(group.filter((x) => base.includes(x)).length < 2, d.id + ' 原句須擇一 · ' + group.join('、'))
   }
   ensure(
     d.skill_ids.every((id) => allowed.has(id)),
-    `${d.path} 候選技能沒有直接工作依據`,
+    d.id + ' 候選技能沒有直接工作依據',
   )
 }
-
-export function validateDetails(db: Library, doc: Doc) {
-  const path = doc.path
-  const sources = db.register.sources
-  const needsSource = doc.status !== 'draft' && !['cv-version', 'website-project'].includes(doc.type)
-  ensure(doc.source ? sources.includes(doc.source) : !needsSource, `${path} 須有已登記來源`)
+export function validateDetails(db: Library) {
+  const d = db.data
+  const profile = d.profile
+  for (const question of d.decisions)
+    ensure(
+      !question.resolution || question.state === 'resolved',
+      question.id + ' 未決事項不可同時填寫處理結果',
+    )
   ensure(
-    doc.additional_sources.every((id) => sources.includes(id)),
-    `${path} 附加來源未登記`,
+    !profile.default_position || db.positions.has(profile.default_position),
+    'profile.default_position 未能對應現有方向',
   )
-  ensure(
-    doc.gaps.every((id) => db.register.open.includes(id)) &&
-      doc.answer_ids.every((id) => db.register.resolved.includes(id)),
-    `${path} 請確認 gaps 屬於未決事項，answer_ids 只可引用已處理答覆`,
-  )
-  if ('skill_ids' in doc)
-    db.checkSkills([...doc.skill_ids, ...('context_skill_ids' in doc ? doc.context_skill_ids : [])], path)
-  if ('start_date' in doc) validatePeriod(doc, path)
-  if ('git_review' in doc && doc.git_review && db.scope !== 'work') validateReview(db, doc)
-  const prefix = doc.type === 'positioning' ? 'position' : doc.type
-  if (['employer', 'education', 'position'].includes(prefix))
-    ensure(doc.id === prefix + '-' + stem(path), `${path} 檔名與 ID 不符`)
-  switch (doc.type) {
-    case 'contact':
+  db.safe(profile.name, '姓名', 'profile')
+  ensure(distinct(profile.languages.map((l) => normalized(l.name))), '語言重複')
+  for (const l of profile.languages) db.safe(l.name + ' ' + l.level, '語言')
+  for (const doc of [
+    { ...profile, id: '個人檔' },
+    ...d.employers,
+    ...d.projects,
+    ...d.education,
+    ...d.academics,
+    ...d.evidence,
+    ...d.positions,
+    ...d.reviews,
+    ...d.guides,
+  ]) {
+    ensure(
+      db.sources.has(doc.source) &&
+        doc.additional_sources.every((s) => db.sources.has(s)) &&
+        !doc.additional_sources.includes(doc.source),
+      doc.id + ' 來源未登記或重複',
+    )
+    ensure(
+      doc.gaps.every((id) => db.decisions.get(id)?.state === 'open') &&
+        doc.answer_ids.every((id) => db.decisions.get(id)?.state === 'resolved'),
+      doc.id + ' 請分開未決事項及已確認答覆',
+    )
+    if ('skill_ids' in doc)
+      db.checkSkills([...doc.skill_ids, ...('context_skill_ids' in doc ? doc.context_skill_ids : [])], doc.id)
+    if ('start_date' in doc) validatePeriod(doc, doc.id)
+  }
+  for (const review of d.reviews) {
+    ensure(
+      review.subject_ids.every(
+        (id) =>
+          db.work.has(id) || d.academics.some((a) => a.id === id) || d.education.some((e) => e.id === id),
+      ),
+      review.id + ' 核對對象不存在',
+    )
+  }
+  for (const project of d.projects) {
+    if (project.review_id)
       ensure(
-        doc.id === 'contact' || doc.id.startsWith('contact-'),
-        `${path} 聯絡檔 ID 必須為 contact 或以 contact- 開始`,
+        d.reviews.some((r) => r.id === project.review_id && r.subject_ids.includes(project.id)),
+        project.id + ' 核對紀錄未涵蓋此項目',
       )
+  }
+  for (const award of d.evidence) validateEvidence(db, award)
+  for (const school of d.education) {
+    for (const field of [school.title, school.qualification, school.classification])
+      if (field) db.safe(field, school.id)
+    for (const id of school.cv_award_ids) {
+      const award = d.evidence.find((a) => a.id === id)
+      const project = d.academics.find((p) => p.id === award?.subject_id)
       ensure(
-        doc.profile_id === db.one('profile').id && doc.preferred_fields.every((field) => doc[field]),
-        `${path} 聯絡偏好或所屬人不符`,
+        award &&
+          project?.education_id === school.id &&
+          award.event_name &&
+          award.award_year &&
+          award.recipient_type,
+        school.id + ' 獎項所屬課程或歸屬不符',
       )
-      break
-    case 'education':
-      db.safe(doc.title, path)
-      db.safe(doc.qualification, path)
-      if (doc.classification) db.safe(doc.classification, path)
-      for (const id of doc.cv_award_ids) {
-        const a = db.record(id, 'achievement')
-        const project = db.record(a.subject_id, 'academic-project')
-        ensure(
-          project.education_id === doc.id && a.event_name && a.recipient_type && a.award_year,
-          `${path} 獎項所屬課程或歸屬不符`,
-        )
-        for (const field of [a.title, a.event_name, project.title]) db.safe(field, path)
-      }
-      break
-    case 'academic-project':
-      ensure(
-        stem(path).startsWith(stem(db.record(doc.education_id, 'education').path) + '-'),
-        `${path} 學業項目命名須包含學歷鍵`,
-      )
-      break
-    case 'achievement':
-      validateEvidence(db, doc)
-      break
-    case 'git-review':
-      ensure(stem(path).startsWith(doc.reviewed_on + '-'), `${path} 審閱日期與檔名不符`)
-      break
-    case 'positioning':
-      validatePosition(db, doc)
-      break
-    case 'navigation':
-      ensure(distinct(doc.routes.map((r) => r.path)), `${path} 網站路徑重複`)
-      break
-    case 'website-project':
-      validatePage(db, doc)
-      break
-    case 'cv-version': {
-      const name = stem(path)
-      const start = `${doc.position_id.replace(/^position-/, '')}-${doc.format}-${doc.selected_on}-`
-      ensure(
-        name.startsWith(start) &&
-          /^v(?:0[1-9]|[1-9]\d+)$/.test(name.slice(start.length)) &&
-          doc.id === 'version-' + name,
-        `${path} 履歷版本命名與欄位不符`,
-      )
-      db.history.edition(doc)
+      for (const field of [award.title, award.event_name, project.title]) db.safe(field, school.id)
     }
   }
+  for (const subject of d.academics)
+    ensure(
+      d.education.some((e) => e.id === subject.education_id),
+      subject.id + ' 學歷不存在',
+    )
+  for (const guide of d.guides)
+    ensure(
+      guide.claim_ids.every((id) => db.claims.has(id)),
+      guide.id + ' 引用的原句不存在',
+    )
+  for (const position of d.positions) validatePosition(db, position)
+  for (const item of d.cases) validateCase(db, item)
 }

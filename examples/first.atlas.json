@@ -1,0 +1,37 @@
+{
+  "format": "career-atlas",
+  "version": 1,
+  "profile": {
+    "name": "Alex Taylor",
+    "timezone": "Asia/Hong_Kong",
+    "status": "user-confirmed"
+  },
+  "employers": [{ "id": "pier", "title": "North Pier Library", "status": "user-confirmed" }],
+  "roles": [
+    {
+      "id": "coordinator",
+      "employer_id": "pier",
+      "title": "Outreach Coordinator",
+      "start_date": "2023-06",
+      "ongoing": true
+    }
+  ],
+  "claims": [
+    {
+      "id": "OC1",
+      "work_id": "pier",
+      "role_id": "coordinator",
+      "text": "Coordinated weekend reading groups for local families."
+    }
+  ],
+  "positions": [
+    {
+      "id": "outreach",
+      "title": "Community Outreach",
+      "status": "user-confirmed",
+      "primary": ["OC1"],
+      "summary": "Outreach coordinator experienced in community reading programmes.",
+      "summary_ids": ["OC1"]
+    }
+  ]
+}

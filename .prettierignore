@@ -6,3 +6,5 @@ test-results/
 coverage/
 package-lock.json
 node_modules/
+releases/
+schema/atlas-v1.schema.json

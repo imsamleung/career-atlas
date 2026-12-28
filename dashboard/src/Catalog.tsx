@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronRight,
   CircleAlert,
+  CircleMinus,
   FileClock,
   FileStack,
   Globe,
@@ -13,21 +14,10 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
-  SquareArrowOutUpRight,
 } from 'lucide-react'
 import { deliveryLabels, evidenceLabels, reviewLabels, type Project } from '../../src/shared/model.ts'
-import { includes, projectOrder, useAtlas, vaultCommand } from './context.ts'
-import {
-  Badge,
-  Code,
-  CopyButton,
-  DeliveryBadge,
-  DetailLink,
-  Empty,
-  Heading,
-  Select,
-  TextSearch,
-} from './ui.tsx'
+import { includes, projectOrder, useAtlas } from './context.ts'
+import { Badge, Code, DeliveryBadge, DetailLink, Empty, Heading, Select, TextSearch } from './ui.tsx'
 
 export function ProjectTable({ rows }: { rows?: Project[] }) {
   const { data, inspect } = useAtlas()
@@ -376,7 +366,7 @@ export function Evidence() {
           </div>
           <div className="inner-links">
             {data.reviews.map((r) => (
-              <DetailLink key={r.id} name={r.title} sub={r.path} onClick={() => inspect('notes', r.id)} />
+              <DetailLink key={r.id} name={r.title} sub={r.id} onClick={() => inspect('notes', r.id)} />
             ))}
           </div>
         </section>
@@ -385,57 +375,42 @@ export function Evidence() {
   )
 }
 export function Portfolio() {
-  const { data, inspect, capture, reload, busy } = useAtlas()
+  const { data, inspect, capture } = useAtlas()
   const approved = data.sites.filter((p) => p.ready)
   return (
     <>
       <Heading title="網站案例" description="每個案例獨立審批。只可匯出已批准、來源一致的匿名內容。">
-        <button className="btn primary" disabled={!!data.siteIssue} onClick={() => capture('website')}>
+        <button className="btn primary" onClick={() => capture('website')}>
           <Plus size={16} />
           新增私人草稿
         </button>
       </Heading>
-      {data.siteIssue ? (
-        <div role="alert" className="alert review-choice">
-          <span>網站案例暫停讀取及匯出。{data.siteIssue}。請修正檔案後重新檢查。履歷仍可使用。</span>
-          <button className="btn" onClick={reload} disabled={busy}>
-            重新檢查
-          </button>
+      <section className="panel">
+        <div className="panel-head">
+          <h2>展示清單</h2>
+          <span className="muted">
+            {approved.length} / {data.sites.length} 可匯出
+          </span>
         </div>
-      ) : (
-        <section className="panel">
-          <div className="panel-head">
-            <h2>展示清單</h2>
-            <span className="muted">
-              {approved.length} / {data.sites.length} 可匯出
-            </span>
-          </div>
-          <div className="inner-links sites">
-            {!data.sites.length && <Empty>尚未建立網站案例。先在工作項目加入可匿名展示的原句。</Empty>}
-            {data.sites.map((site) => (
-              <button className="detail-link" key={site.slug} onClick={() => inspect('website', site.slug)}>
-                <span className="mini-icon shade-0">
-                  {site.ready ? <Globe size={18} /> : <LockKeyhole size={18} />}
-                </span>
-                <span>
-                  {site.title}
-                  <small>/projects/{site.slug}/</small>
-                </span>
-                <Badge dot tone={site.ready ? 'green' : site.visibility !== 'private' ? 'amber' : 'muted'}>
-                  {site.visibility === 'public'
-                    ? site.ready
-                      ? '已批准'
-                      : '暫停匯出'
-                    : site.visibility === 'public-review'
-                      ? '送審中'
-                      : '私人草稿'}
-                </Badge>
-                <ChevronRight size={16} />
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+        <div className="inner-links sites">
+          {!data.sites.length && <Empty>尚未建立網站案例。先在工作項目加入可匿名展示的原句。</Empty>}
+          {data.sites.map((site) => (
+            <button className="detail-link" key={site.slug} onClick={() => inspect('website', site.slug)}>
+              <span className="mini-icon shade-0">
+                {site.ready ? <Globe size={18} /> : <LockKeyhole size={18} />}
+              </span>
+              <span>
+                {site.title}
+                <small>/projects/{site.slug}/</small>
+              </span>
+              <Badge dot tone={site.ready ? 'green' : site.visibility !== 'private' ? 'amber' : 'muted'}>
+                {site.visibility === 'public' ? (site.ready ? '已批准' : '暫停匯出') : '私人草稿'}
+              </Badge>
+              <ChevronRight size={16} />
+            </button>
+          ))}
+        </div>
+      </section>
       <section className="panel guide">
         <h2>
           <ShieldCheck size={18} />
@@ -443,26 +418,26 @@ export function Portfolio() {
         </h2>
         <ol>
           <li>核對原句及來源版本，移除可識別僱主和客戶的內容。</li>
-          <li>在本機提交送審稿，由本人逐篇確認披露權限。</li>
-          <li>已批准的個別案例可匯出 JSON。若來源或文案有修改，先撤回並重新審閱。</li>
+          <li>開啟案例並閱讀匿名文案，由本人逐篇確認披露權限。</li>
+          <li>已批准的個別案例可匯出 JSON。相關資料修訂後須重新審批。撤回不會收回已下載的檔案。</li>
         </ol>
-        {data.hasSiteGuide && (
-          <span className="path-line">
-            09-website/README.md
-            <CopyButton text="09-website/README.md" label="複製網站指南路徑" />
-          </span>
-        )}
       </section>
     </>
   )
 }
 
 export function Quality() {
-  const { data, inspect, reload, busy } = useAtlas()
+  const { data, inspect, reload, busy, go, builder } = useAtlas()
   const checks = data.health
+  const skipped = checks.filter((c) => c.ok === null).length
+  const profilePending = data.profileStatus !== 'user-confirmed' || data.profileGaps.length > 0
+  const pendingCount = data.pending.length + Number(profilePending)
   return (
     <>
-      <Heading title="資料檢查" description="以下結果來自本次讀取。完整檢查另含私人聯絡檔和歷史選材。">
+      <Heading
+        title="資料檢查"
+        description="核對現有資料、原句歸屬及預設履歷。成效及披露權限仍須由本人確認。"
+      >
         <button className="btn" onClick={reload} disabled={busy}>
           <RefreshCw size={16} />
           重新檢查
@@ -472,14 +447,17 @@ export function Quality() {
         <section className="panel">
           <div className="panel-head">
             <h2>自動檢查</h2>
-            <Badge tone={checks.every((c) => c.ok) ? 'green' : 'amber'}>
-              {checks.filter((c) => c.ok).length} / {checks.length} 通過
+            <Badge tone={checks.every((c) => c.ok !== false) ? 'green' : 'amber'}>
+              {checks.filter((c) => c.ok).length} / {checks.length - skipped} 通過
+              {skipped > 0 && ' · ' + skipped + ' 未檢查'}
             </Badge>
           </div>
           <div className="check-list">
             {checks.map((c) => (
               <div key={c.name}>
-                {c.ok ? (
+                {c.ok === null ? (
+                  <CircleMinus size={18} aria-label="未檢查" />
+                ) : c.ok ? (
                   <CheckCircle2 className="good" size={18} aria-label="通過" />
                 ) : (
                   <CircleAlert className="warning" size={18} aria-label="待處理" />
@@ -512,57 +490,45 @@ export function Quality() {
       <section className="panel">
         <div className="panel-head">
           <h2>
-            待覆核的紀錄 <span className="count">{data.pending.length}</span>
+            待覆核的紀錄 <span className="count">{pendingCount}</span>
           </h2>
           <BookOpen size={18} />
         </div>
         <div className="inner-links">
+          {profilePending && (
+            <DetailLink
+              name="個人檔"
+              sub={data.name}
+              tag={<Badge tone="amber">{reviewLabels[data.profileStatus]}</Badge>}
+              onClick={() => go('settings')}
+            />
+          )}
           {data.pending.map((p) => (
             <DetailLink
               name={p.title}
               key={p.id}
-              sub={p.path}
+              sub={p.id}
               tag={<Badge tone="amber">{reviewLabels[p.status]}</Badge>}
-              onClick={() => inspect('source', p.id)}
+              onClick={() =>
+                data.positions.some((pos) => pos.key === p.id) && !p.gaps.length
+                  ? builder(p.id)
+                  : inspect('source', p.id)
+              }
             />
           ))}
-          {!data.pending.length && <Empty>全部已覆核</Empty>}
+          {!pendingCount && <Empty>全部已覆核</Empty>}
         </div>
       </section>
-      <section className="panel guide">
-        <h2>
-          <SquareArrowOutUpRight size={17} />
-          本機維護指令
-        </h2>
+
+      <section className="panel settings-card">
+        <h2>本機工作區</h2>
         <p>
-          Career Vault v1 · {data.vaultTag}。
-          {data.location === 'demo'
-            ? '示範庫在關閉後清除，終端指令使用你所選的正式經歷庫。'
-            : data.location === 'external'
-              ? '目前由環境變數指定。請在終端機設定相同的 CAREER_VAULT。'
-              : '目前使用本機已選擇的經歷庫。'}
-          {!data.versioned &&
-            ' 此副本沒有 Git 歷史，可查閱及預覽。歷史代號、版本清單及公開審批需完整 Git 歷史。'}
+          {data.recordCount} 項資料 · 修訂 {data.revision} · {data.timezone}
         </p>
-        {data.location !== 'demo' && (
-          <div className="tool-list">
-            {[
-              ['核對目前經歷庫及路徑', vaultCommand(data.location, 'npm run -s career -- where')],
-              ['完整資料及索引', vaultCommand(data.location, 'npm run check')],
-              ['重建索引', vaultCommand(data.location, 'npm run index')],
-              ['重建 SQLite 查詢檔', vaultCommand(data.location, 'npm run sqlite')],
-              ['任職及項目時間線', vaultCommand(data.location, 'npm run -s career -- timeline')],
-              ['核對網站授權清單', vaultCommand(data.location, 'npm run -s career -- site')],
-              ['已批准的網站 JSON', vaultCommand(data.location, 'npm run -s career -- site --bundle')],
-            ].map(([name, command]) => (
-              <div key={command}>
-                <span>{name}</span>
-                <code>{command}</code>
-                <CopyButton text={command} label={'複製 ' + command} />
-              </div>
-            ))}
-          </div>
-        )}
+        <button type="button" className="btn" onClick={() => go('settings')}>
+          前往資料管理
+          <ArrowRight size={15} />
+        </button>
       </section>
     </>
   )

@@ -1,21 +1,25 @@
-import { readFileSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  readFileSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+  mkdirSync,
+  copyFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
-import { appRoot, selectVault } from '../src/paths.ts'
+import { ready } from '../src/storage/workspace.ts'
 import { exportSqlite } from '../src/storage/sqlite.ts'
-import { Library } from '../src/core/library.ts'
-import { createIndex } from '../src/core/index.ts'
 import { find } from '../src/core/search.ts'
 import { snapshot } from '../src/core/snapshot.ts'
-import { fixture } from './fixture.ts'
+import { fixture, revise, sample, temporary } from './fixture.ts'
 
 function setup() {
-  const archive = fixture()
-  const root = selectVault(archive.dir)
-  const target = fixture().dir
-  const file = join(target, 'analysis.sqlite')
-  return { archive, root, target, file }
+  const dir = temporary()
+  const root = fixture(sample(), dir)
+  return { root, file: join(dir, 'reports', 'experience.sqlite'), dir }
 }
 function inspect(file: string, check: (db: DatabaseSync) => void) {
   const db = new DatabaseSync(file, { readOnly: true })
@@ -26,24 +30,17 @@ function inspect(file: string, check: (db: DatabaseSync) => void) {
   }
 }
 describe('SQLite 私人查詢檔', () => {
-  it('項目原句明確使用的職位技能也可由矩陣、搜尋、索引和報表找回', () => {
-    const { archive, root, file } = setup()
-    archive.edit('02-employment/north.md', 'skill_ids: []', 'skill_ids: [design, python]')
-    archive.edit(
-      '03-projects/north/ls-title-search.md',
-      'Designed the title index. | sql',
-      'Designed the title index. | sql, design',
-    )
-    const db = new Library(root, 'dashboard')
-    const project = snapshot(db).projects.find((p) => p.code === 'LS')!
+  it('項目原句明確使用的職位技能也可由矩陣、搜尋和報表找回', () => {
+    const { root, file } = setup()
+    revise(root, (d) => {
+      d.roles.find((r) => r.id === 'role-north-senior')!.skill_ids.push('design', 'python')
+      d.claims.find((c) => c.id === 'LS6')!.skill_ids.push('design')
+    })
+    const db = ready(root.read())
+    const project = snapshot(root.read(), []).projects.find((p) => p.code === 'LS')!
     expect(project.skills).toEqual(['java', 'sql', 'design'])
     expect(find(db, 'design')).toContain('實作　Pebble Title Search')
-    expect(
-      createIndex(db)
-        .split('\n')
-        .find((line) => line.includes('`design`')),
-    ).toContain('[LS]')
-    exportSqlite(root, file)
+    exportSqlite(root)
     inspect(file, (sql) => {
       const skill = sql.prepare('SELECT * FROM skill_matrix WHERE skill_id=?')
       expect(skill.get('design')).toMatchObject({ direct_roles: 1, direct_projects: 1, supporting_claims: 1 })
@@ -52,8 +49,8 @@ describe('SQLite 私人查詢檔', () => {
   })
   it('保留多職位項目、無項目的原句、證據覆核狀態及選材次序', () => {
     const { root, file } = setup()
-    exportSqlite(root, file)
-    expect(statSync(file).mode & 0o777).toBe(0o400)
+    exportSqlite(root)
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o400)
     inspect(file, (db) => {
       expect(db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
       expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
@@ -77,7 +74,7 @@ describe('SQLite 私人查詢檔', () => {
   })
   it('分開項目實作、背景、職位與學業技能', () => {
     const { root, file } = setup()
-    exportSqlite(root, file)
+    exportSqlite(root)
     inspect(file, (db) => {
       const skill = db.prepare('SELECT * FROM skill_matrix WHERE skill_id=?')
       expect(skill.get('spring-boot')).toMatchObject({
@@ -96,83 +93,61 @@ describe('SQLite 私人查詢檔', () => {
     })
   })
   it('略過個人資料、網站與歷史版本，輸出欄位省略敏感名稱、路徑及備註', () => {
-    const { root, file, archive } = setup()
-    for (const path of [
-      '01-profile/profile.md',
-      '01-profile/contact.md',
-      '08-cv/sample.md',
-      '09-website/catalogue.md',
-    ]) {
-      archive.write(path, 'Unreadable private document')
-    }
-    exportSqlite(root, file)
+    const { root, file, dir } = setup()
+    exportSqlite(root)
     const bytes = readFileSync(file)
     for (const term of [
-      'Unreadable private document',
-      'North Archive',
       'Morgan Lane',
       'private@example.invalid',
       'Pebble',
       'role-north',
       'employer-cedar',
       'Bay School',
-      '03-projects',
+      'workspace.sqlite',
       '70%',
       'The change is recorded.',
-      root,
+      dir,
     ]) {
       expect(bytes.includes(term)).toBe(false)
     }
     expect(bytes.includes('Improved title search')).toBe(true)
   })
-  it('直接讀取 Markdown，重建失敗保留上一版，刪除查詢檔不會影響經歷庫', () => {
-    const { root, file, target, archive } = setup()
-    exportSqlite(root, file)
-    const original = readFileSync(file)
-    const path = '03-projects/north/ls-title-search.md'
-    archive.edit(path, 'Improved title search', 'Pebble title search')
-    expect(() => exportSqlite(root, file)).toThrow('含須檢查')
-    expect(readFileSync(file).equals(original)).toBe(true)
-    archive.edit(path, 'Pebble title search', 'Refined title search')
-    exportSqlite(root, file)
-    expect(readFileSync(file).includes('Refined title search')).toBe(true)
-    expect(readdirSync(target).some((x) => x.startsWith('.atlas-report-'))).toBe(false)
-    unlinkSync(file)
-    expect(new Library(root).claims.get('LS6')?.text).toContain('Refined title search')
-  })
-  it('快照預設存於私人庫的 local-only/queries，拒絕寫入程式或來源目錄', () => {
-    const { root, file, target } = setup()
-    expect(exportSqlite(root)).toContain('career.sqlite')
-    expect(statSync(join(root, 'local-only/queries/career.sqlite')).mode & 0o777).toBe(0o400)
-    symlinkSync(root, join(target, 'alias'), 'dir')
-    for (const invalid of [
-      'relative.sqlite',
-      file + '.txt',
-      join(root, 'data.sqlite'),
-      join(target, 'alias/data.sqlite'),
-      join(appRoot, 'sample.sqlite'),
-      join(root, '04-skills', 'test.sqlite'),
-    ]) {
-      expect(() => exportSqlite(root, invalid)).toThrow()
-    }
-  })
-  it('不覆寫其他資料庫、符號連結、一般檔案或正在使用的查詢檔', () => {
+
+  it('報表可以重建，刪除報表不會改動工作區', () => {
     const { root, file } = setup()
-    const unrelated = new DatabaseSync(file)
-    unrelated.exec('CREATE TABLE personal(name TEXT)')
-    unrelated.close()
-    const original = readFileSync(file)
-    expect(() => exportSqlite(root, file)).toThrow('原檔已保留')
-    expect(readFileSync(file).equals(original)).toBe(true)
-    const alias = file + '-alias.sqlite'
-    symlinkSync(file, alias)
-    expect(() => exportSqlite(root, alias)).toThrow('符號連結')
-    writeFileSync(file, 'personal')
-    expect(() => exportSqlite(root, file)).toThrow('原檔已保留')
-    expect(readFileSync(file, 'utf8')).toBe('personal')
+    const state = root.read()
+    exportSqlite(root)
+    exportSqlite(root)
+    expect(root.read().stamp).toBe(state.stamp)
     unlinkSync(file)
-    exportSqlite(root, file)
-    writeFileSync(file + '-wal', 'open')
-    expect(() => exportSqlite(root, file)).toThrow('關閉')
+    expect(ready(root.read()).data).toEqual(ready(state).data)
+  })
+  it('拒絕覆寫主庫副本、外來資料庫或使用中的報表', () => {
+    const { root, file, dir } = setup()
+    mkdirSync(join(dir, 'reports'))
+    copyFileSync(join(dir, 'workspace.sqlite'), file)
+    const original = readFileSync(file)
+    expect(() => exportSqlite(root)).toThrow('原檔已保留')
+    expect(readFileSync(file)).toEqual(original)
+    unlinkSync(file)
+    writeFileSync(file, 'foreign')
+    expect(() => exportSqlite(root)).toThrow('原檔已保留')
+    expect(readFileSync(file, 'utf8')).toBe('foreign')
+    unlinkSync(file)
+    exportSqlite(root)
+    const valid = readFileSync(file)
+    writeFileSync(file + '-wal', 'active')
+    expect(() => exportSqlite(root)).toThrow('關閉')
+    expect(readFileSync(file)).toEqual(valid)
+  })
+  it('拒絕透過符號連結接觸工作區或其他資料夾', () => {
+    const { root, file, dir } = setup()
+    symlinkSync(temporary(), join(dir, 'reports'), 'dir')
+    expect(() => exportSqlite(root)).toThrow('符號連結')
+    unlinkSync(join(dir, 'reports'))
+    mkdirSync(join(dir, 'reports'))
+    symlinkSync(join(dir, 'workspace.sqlite'), file)
+    expect(() => exportSqlite(root)).toThrow('符號連結')
+    expect(ready(root.read()).claims.size).toBe(29)
   })
 })

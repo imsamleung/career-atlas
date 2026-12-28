@@ -1,0 +1,21 @@
+{
+  "format": "career-atlas",
+  "version": 1,
+  "claims": [
+    {
+      "id": "OC2",
+      "work_id": "pier",
+      "role_id": "coordinator",
+      "text": "Trained volunteers to welcome new readers."
+    }
+  ],
+  "positions": [
+    {
+      "id": "volunteers",
+      "title": "Volunteer Coordinator",
+      "status": "user-confirmed",
+      "primary": ["OC2"],
+      "extra": ["OC1"]
+    }
+  ]
+}

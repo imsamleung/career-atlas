@@ -13,7 +13,7 @@ export function compose(data: ResumeData, kind: Format, key: string, custom?: st
   const selected = ids.map((id) => {
     const claim = data.claims.find((c) => c.id === id)
     if (!claim) throw new SelectionError('找不到指定原句')
-    if (claim.blocked || !claim.roleId)
+    if (claim.blocked || !claim.roleId || !data.jobs.some((job) => job.id === claim.roleId))
       throw new SelectionError(id + ' · ' + (claim.blocked ?? '職位歸屬未明'))
     const conflict = claim.exclusive.find((other) => ids.includes(other))
     if (conflict) throw new SelectionError(id + ' 和 ' + conflict + ' 須擇一使用')
@@ -27,10 +27,10 @@ export function compose(data: ResumeData, kind: Format, key: string, custom?: st
     if (!job.start || (!job.end && !job.ongoing) || job.source.status === 'draft' || job.source.gaps.length) {
       throw new SelectionError(job.title + ' 的任職資料尚未確定')
     }
-    if (job.source.status === 'needs-confirmation') warnings.add(job.source.path + ' 待本人覆核')
+    if (job.source.status === 'needs-confirmation') warnings.add(job.source.title + ' 待本人覆核')
     const groups = new Map<string, Claim[]>()
     for (const row of rows) {
-      if (row.status === 'needs-confirmation') warnings.add(row.path + ' 待本人覆核')
+      if (row.status === 'needs-confirmation') warnings.add(row.id + ' 待本人覆核')
       for (const note of row.reviewNotes ?? []) warnings.add(note)
       const list = groups.get(row.sourceId) ?? []
       list.push(row)
@@ -53,12 +53,13 @@ export function compose(data: ResumeData, kind: Format, key: string, custom?: st
   const missing = pos.supports.filter((id) => !ids.includes(id))
   const packet: Packet = {
     name: data.name,
-    summary: missing.length ? null : (pos.summary ?? null),
+    summary: missing.length || pos.summaryPending ? null : (pos.summary ?? null),
     skills: pos.skills.filter((id) => included.has(id)).map((id) => skillNames.get(id)!),
     experience,
     education: data.education,
     languages: data.languages,
   }
+  if (pos.summaryPending) warnings.add('簡介尚待覆核，已在成稿省略。')
   if (missing.length) warnings.add('簡介已省略，缺少 ' + missing.join('、'))
   return { packet, warnings: [...warnings], ids, missing }
 }

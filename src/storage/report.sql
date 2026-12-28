@@ -1,4 +1,4 @@
--- A disposable, private reporting database. Vault IDs that contain names stay out.
+-- A disposable, private reporting database. Private IDs that contain names stay out.
 PRAGMA application_id = 1128354892;
 PRAGMA user_version = 1;
 PRAGMA foreign_keys = ON;

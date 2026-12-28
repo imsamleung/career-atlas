@@ -1,4 +1,4 @@
-// Explicit read models. No raw YAML, contact records or dossier objects cross the HTTP boundary.
+// Explicit read models. Only projected fields are available to the workspace interface.
 export type Review = 'draft' | 'needs-confirmation' | 'user-confirmed'
 export const deliveryLabels = {
   'in-development': '開發中',
@@ -25,7 +25,6 @@ export type EvidenceLevel = 'needs-confirmation' | 'pending-review' | 'corrobora
 export interface Reference {
   id: string
   title: string
-  path: string
   status: Review
   gaps: string[]
 }
@@ -38,6 +37,7 @@ export interface Job {
   end: string | null
   ongoing: boolean
   skills: string[]
+  originalTitle?: string
   source: Reference
 }
 export interface Project extends Reference {
@@ -65,7 +65,7 @@ export interface Claim {
   blocked?: string
   exclusive: string[]
   status: Review
-  path: string
+  measured?: boolean
   reviewNotes?: string[]
 }
 export interface Position {
@@ -76,6 +76,7 @@ export interface Position {
   alternatives: string[]
   skills: string[]
   summary?: string
+  summaryPending?: boolean
   supports: string[]
   gaps: string[]
 }
@@ -105,45 +106,65 @@ export interface Evidence extends Reference {
   reviewed?: string | null
   verified?: string | null
   review?: string
+  evidenceRef?: string | null
+  measured: boolean
   details: string
 }
 export interface Website {
   slug: string
   title: string
-  visibility: 'private' | 'public-review' | 'public'
+  visibility: 'private' | 'public'
   project: string
   claims: string[]
   gaps: string[]
-  path: string
   reviewed: string | null
-  current: boolean
+  eligible: boolean
   ready: boolean
   issue?: string
 }
 export interface Check {
   name: string
-  ok: boolean
+  // No sample was available for this check when ok is null.
+  ok: boolean | null
   info: string
 }
+export interface Edition {
+  engine: string
+  id: string
+  key: string
+  title: string
+  format: Format
+  created: string
+  count: number
+}
+export interface SavedEdition extends Edition {
+  ids: string[]
+  packet: Packet
+  source: string
+}
 export interface Snapshot extends ResumeData {
-  location: 'demo' | 'external' | 'selected'
+  location: 'demo' | 'local'
+  employers: Reference[]
+  profileStatus: Review
+  profileGaps: string[]
+  workspaceId: string
+  timezone: string
+  profileLanguages: { name: string; level: string }[]
+  revision: number
   defaultPosition: string | null
-  vaultTag: string
-  vaultKey: string
-  siteIssue?: string
-  hasSiteGuide?: boolean
-  versioned: boolean
+  versions: Edition[]
   guides: (Reference & { claims: string[] })[]
-  academics: { id: string; title: string; skills: string[]; background: string[]; path: string }[]
+  academics: { id: string; title: string; skills: string[]; background: string[] }[]
   notes: Record<string, string>
   skillNotes: Record<string, string>
   evidence: Evidence[]
   sites: Website[]
   pending: Reference[]
-  reviews: Reference[]
+  sources: { id: string; title: string }[]
+  reviews: (Reference & { subjects: string[] })[]
   decisions: { code: string; description: string }[]
   health: Check[]
-  files: number
+  recordCount: number
   stamp: string
 }
 export interface Packet {

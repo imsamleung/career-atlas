@@ -8,6 +8,7 @@ import {
   CalendarRange,
   FileText,
   FilePlus2,
+  Database,
   Globe,
   LayoutDashboard,
   ShieldCheck,
@@ -31,6 +32,7 @@ export const pages = {
   builder: { name: '履歷編輯器', icon: FileText, group: '選材與展示' },
   portfolio: { name: '網站案例', icon: Globe, group: '選材與展示' },
   capture: { name: '新增紀錄', icon: FilePlus2, group: '維護' },
+  settings: { name: '資料管理', icon: Database, group: '維護' },
   quality: { name: '資料檢查', icon: ShieldCheck, group: '維護' },
 }
 export type Page = keyof typeof pages
@@ -49,6 +51,7 @@ interface Atlas {
   setChoice: (next: Choice) => void
   selectVersion: (key: string, format: Format, reset?: boolean) => void
   toast: (message: string) => void
+  refresh: () => Promise<boolean>
   reload: () => void
   busy: boolean
 }
@@ -57,12 +60,6 @@ export function useAtlas() {
   const ctx = useContext(AtlasContext)
   if (!ctx) throw new Error('未載入資料庫')
   return ctx
-}
-export function vaultCommand(location: Snapshot['location'], command: string) {
-  // A pasted command must not silently change the bundled vault when the external path is unset.
-  return location === 'external'
-    ? 'CAREER_VAULT="${CAREER_VAULT:?請先設定外置經歷庫路徑}" ' + command
-    : command
 }
 export function personBadge(name: string) {
   return name
@@ -124,7 +121,8 @@ export function fileText(name: string, text: string) {
 }
 export class RequestError extends Error {}
 export async function request<T>(url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const response = await fetch('/api/' + url, {
+  const prefix = window.location.search === '?demo' ? '/api/demo/' : '/api/'
+  const response = await fetch(prefix + url, {
     signal,
     method: body ? 'POST' : 'GET',
     headers: { 'X-Career-Client': 'dashboard', ...(body ? { 'Content-Type': 'application/json' } : {}) },

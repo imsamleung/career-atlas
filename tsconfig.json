@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "dashboard/src", "test", "examples", "*.config.ts"]
+  "include": ["src", "dashboard/src", "test", "examples", "*.config.ts", "scripts"]
 }

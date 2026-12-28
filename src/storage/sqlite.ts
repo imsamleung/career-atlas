@@ -5,16 +5,14 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   renameSync,
   rmSync,
-  writeFileSync,
 } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
-import { Library } from '../core/library.ts'
-import { DataError, ensure, roleIds } from '../core/schema.ts'
-import { appRoot, within } from '../paths.ts'
+import type { Library } from '../core/library.ts'
+import { DataError, ensure, projectTitle, roleIds } from '../core/schema.ts'
+import { ready, type Workspace } from './workspace.ts'
 
 const schema = readFileSync(new URL('./report.sql', import.meta.url), 'utf8')
 
@@ -24,7 +22,7 @@ function populate(sql: DatabaseSync, source: Library) {
     const insert = sql.prepare('INSERT INTO ' + table + ' VALUES (' + Array(width).fill('?').join(',') + ')')
     return (...values: SQLInputValue[]) => insert.run(...values)
   }
-  rows('reports', 2)(new Date().toISOString(), 'Career Atlas · private snapshot · regenerate from Markdown')
+  rows('reports', 2)(new Date().toISOString(), 'Career Atlas · private report · regenerate from workspace')
   const skill = rows('skills', 3)
   for (const item of source.skills.values()) {
     source.safe(item.id.replaceAll('-', ' '), '技能鍵')
@@ -33,7 +31,7 @@ function populate(sql: DatabaseSync, source: Library) {
   }
   const role = rows('roles', 8),
     roleSkill = rows('role_skills', 2)
-  const employers = source.of('employer')
+  const employers = [...source.employers.values()]
   const ids = new Map<string, number>()
   for (const [index, job] of source.jobs.entries()) {
     const number = index + 1
@@ -55,12 +53,12 @@ function populate(sql: DatabaseSync, source: Library) {
     projectSkill = rows('project_skills', 3)
   for (const p of source.projects.values()) {
     project(p.code, p.cv_title, p.delivery_status, p.start_date, p.end_date, p.status)
-    for (const id of roleIds(p)) stage(p.code, ids.get(id)!, p.cv_titles_by_role[id] ?? p.cv_title)
+    for (const id of roleIds(p)) stage(p.code, ids.get(id)!, projectTitle(p, id))
     for (const key of source.projectSkills(p)) projectSkill(p.code, key, 'direct')
     for (const key of p.context_skill_ids) projectSkill(p.code, key, 'context')
   }
   const academicSkill = rows('academic_skills', 3)
-  for (const [index, p] of source.of('academic-project').entries()) {
+  for (const [index, p] of source.data.academics.entries()) {
     for (const key of p.skill_ids) academicSkill(index + 1, key, 'direct')
     for (const key of p.context_skill_ids) academicSkill(index + 1, key, 'context')
   }
@@ -79,16 +77,17 @@ function populate(sql: DatabaseSync, source: Library) {
   }
   const evidence = rows('evidence', 6),
     reference = rows('claim_evidence', 2)
-  for (const [i, item] of source.of('achievement').entries()) {
+  for (const [i, item] of source.data.evidence.entries()) {
     evidence(
       i + 1,
-      source.records.get(item.subject_id)!.type,
+      source.work.get(item.subject_id)?.type ??
+        (source.data.academics.some((p) => p.id === item.subject_id) ? 'academic' : 'education'),
       source.evidenceLevel(item),
       item.status,
       item.reviewed_on ?? null,
       source.evidenceLevel(item) === 'verified' ? (item.verified_on ?? null) : null,
     )
-    for (const id of item.bullet_ids) reference(id, i + 1)
+    for (const id of item.claim_ids) reference(id, i + 1)
   }
   const position = rows('positions', 2),
     selection = rows('selections', 4)
@@ -96,26 +95,13 @@ function populate(sql: DatabaseSync, source: Library) {
     source.safe(key.replaceAll('-', ' '), '方向鍵')
     position(key, item.title)
     for (const [tier, list] of [
-      ['primary', item.bullet_ids],
-      ['extra', item.cv_extra_ids],
-      ['alternative', item.alternative_bullet_ids],
+      ['primary', item.primary],
+      ['extra', item.extra],
+      ['alternative', item.alternatives],
     ] as const) {
       list.forEach((id, i) => selection(key, tier, i + 1, id))
     }
   }
-}
-
-function defaultFile(root: string) {
-  let path = root
-  for (const segment of ['local-only', 'queries']) {
-    path = join(path, segment)
-    if (!existsSync(path)) mkdirSync(path, { mode: 0o700 })
-    ensure(lstatSync(path).isDirectory(), '查詢檔目錄不可使用符號連結')
-  }
-  const exclude = join(path, '.gitignore')
-  if (!lstatSync(exclude, { throwIfNoEntry: false }))
-    writeFileSync(exclude, '*\n', { mode: 0o600, flag: 'wx' })
-  return join(path, 'career.sqlite')
 }
 
 // Replace only an Atlas-managed report. Never open an existing source file for writing.
@@ -126,7 +112,7 @@ function checkTarget(file: string) {
   )
   const existing = lstatSync(file, { throwIfNoEntry: false })
   if (!existing) return
-  ensure(existing.isFile(), '查詢檔不可為符號連結或目錄')
+  ensure(existing.isFile() && existing.nlink === 1, '查詢檔不可為符號連結或目錄')
   const message = '目標並非 Career Atlas 產生的查詢檔，原檔已保留。'
   try {
     const prior = new DatabaseSync(file, { readOnly: true })
@@ -144,20 +130,13 @@ function checkTarget(file: string) {
   }
 }
 
-export function exportSqlite(root: string, target?: string) {
-  const source = new Library(root, 'report')
-  const raw = target ?? defaultFile(root)
-  ensure(
-    isAbsolute(raw) && raw.endsWith('.sqlite') && basename(raw) !== '.sqlite',
-    '請指定以 .sqlite 結尾的完整絕對路徑。',
-  )
-  ensure(existsSync(dirname(raw)), '查詢檔的上層目錄不存在。')
-  const file = join(realpathSync(dirname(resolve(raw))), basename(raw))
-  ensure(!within(appRoot, file), '查詢檔不可寫入程式目錄。')
-  ensure(
-    !within(root, file) || within(join(root, 'local-only', 'queries'), file),
-    '經歷庫中的查詢檔只可存放於 local-only/queries/。',
-  )
+export function exportSqlite(store: Workspace) {
+  const source = ready(store.read())
+  ensure(store.directory, '示範工作區無法建立查詢檔。')
+  const path = join(store.directory, 'reports')
+  if (!existsSync(path)) mkdirSync(path, { mode: 0o700 })
+  ensure(lstatSync(path).isDirectory(), '查詢檔目錄不可使用符號連結')
+  const file = join(path, 'experience.sqlite')
   checkTarget(file)
   const tmp = mkdtempSync(join(dirname(file), '.atlas-report-'))
   const staged = join(tmp, 'report.sqlite')
@@ -182,5 +161,5 @@ export function exportSqlite(root: string, target?: string) {
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }
-  return `私人查詢檔已重建 · ${target ?? relative(root, file)} · ${source.projects.size} 個項目 · ${source.claims.size} 句素材 · ${source.skills.size} 項技能`
+  return `私人查詢檔已重建 · ${file} · ${source.projects.size} 個項目 · ${source.claims.size} 句素材 · ${source.skills.size} 項技能`
 }

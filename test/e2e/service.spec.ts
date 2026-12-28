@@ -10,15 +10,15 @@ test('本機伺服器只提供指定介面和建置檔', async ({ request }) => 
   expect(landing.headers()['cache-control']).toBe('no-store')
   expect(landing.headers()['content-security-policy']).toContain("frame-ancestors 'none'")
   for (const path of [
-    '/01-profile/contact.md',
-    '/vault/01-profile/contact.md',
-    '/vault/INDEX.md',
-    '/local-only/queries/career.sqlite',
+    '/workspace.id',
+    '/workspace.sqlite',
+    '/backups/',
+    '/reports/experience.sqlite',
     '/app/src/paths.ts',
     '/.git/config',
-    '/INDEX.md',
+    '/README.md',
     '/src/cli.ts',
-    '/local-only/',
+    '/examples/demo.atlas.json',
     '/api/files',
     '/api/data?raw=true',
   ]) {
@@ -36,8 +36,8 @@ test('本機伺服器只提供指定介面和建置檔', async ({ request }) => 
   expect(response.status()).toBe(200)
   const data: Snapshot = await response.json()
   expect(data.name).toBe('Morgan Lane')
-  expect(data.location).toBe('external')
-  expect(data.versioned).toBe(false)
+  expect(data.location).toBe('local')
+  expect(data.workspaceId).toMatch(/^[a-f0-9-]{36}$/)
   expect(data.claims.length).toBeGreaterThan(0)
   expect(
     /private_terms|full_name|https?:\/\/|@|SAMPLE123|\d+\s*%|source_revision|reviewed_revision/.test(
@@ -57,12 +57,15 @@ test('本機伺服器只提供指定介面和建置檔', async ({ request }) => 
   }
 })
 
-test('匯出時重驗版本、互斥規則及欄位，不接受任意內容', async ({ request }) => {
+test('匯出時重驗版本、互斥規則及欄位，不接受任意內容', async ({ request, baseURL }) => {
   const snapshot = await request.get('/api/data', { headers })
   const { stamp }: Snapshot = await snapshot.json()
   const choice = { key: 'system-analyst', format: 'resume', ids: ['LS6'], output: 'markdown', stamp }
   const send = (override: object) =>
-    request.post('/api/export', { headers, data: { ...choice, ...override } })
+    request.post('/api/export', {
+      headers: { ...headers, Origin: baseURL! },
+      data: { ...choice, ...override },
+    })
   for (const change of [
     { ids: [] },
     { ids: ['LS6', 'LS6'] },
@@ -75,7 +78,7 @@ test('匯出時重驗版本、互斥規則及欄位，不接受任意內容', as
   }
   const stale = await send({ stamp: '0'.repeat(64) })
   expect(stale.status()).toBe(422)
-  expect(await stale.json()).toEqual({ error: '資料已更新，請重新載入後核對選句。' })
+  expect(await stale.json()).toEqual({ error: '資料已更新，請重新載入後核對。' })
   const ok = await send({})
   expect(ok.status()).toBe(200)
   const result = await ok.json()

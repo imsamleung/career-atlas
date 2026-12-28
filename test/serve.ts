@@ -1,9 +1,8 @@
-import { sample } from '../examples/library.ts'
+import { dashboardServer, demoStore } from '../src/http.ts'
 
-// The E2E service never inherits a path to a personal library, even in watch mode.
-const data = sample()
-process.once('exit', data.dispose)
-process.once('SIGTERM', () => process.exit(0))
-process.once('SIGINT', () => process.exit(0))
-process.env.CAREER_VAULT = data.dir
-await import('../src/server.ts')
+// Each run starts in memory with fictional records, regardless of the user's environment.
+const data = demoStore()
+const server = dashboardServer(data)
+server.once('close', () => data.close())
+for (const signal of ['SIGTERM', 'SIGINT'] as const) process.once(signal, () => server.close())
+server.listen(Number(process.env.PORT), '127.0.0.1')

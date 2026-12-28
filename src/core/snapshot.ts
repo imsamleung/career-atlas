@@ -1,146 +1,101 @@
-import { createHash } from 'node:crypto'
-import type { Snapshot } from '../shared/model.ts'
+import type { Snapshot, Edition } from '../shared/model.ts'
+import type { State } from '../storage/workspace.ts'
 import { checks } from './checks.ts'
-import { approvalIssue, hasContact, preloadApprovals } from './disclosure.ts'
-import { claimLinks, read } from './reader.ts'
+import { caseProof, hasContact } from './disclosure.ts'
 import { reference, resumeData } from './selection.ts'
-import type { Library } from './library.ts'
-import { DataError, ensure } from './schema.ts'
+import { ensure } from './schema.ts'
 
-// Notes remain private to the local browser. Drop destinations, HTML and unmeasured ratios.
-// The browser renders this text as React children, never as markup.
-function notes(input: string) {
-  let hiddenAt = 0
-  return input
-    .replace(/^# .+$/m, '')
-    .split(/(?=^#{2,6} )/m)
-    .filter((section) => {
-      const heading = /^(#{2,6})[ \t]+(.+)/.exec(section)
-      if (heading) {
-        const level = heading[1].length
-        if (hiddenAt && level > hiddenAt) return false
-        hiddenAt =
-          /^(?:CV bullets\s*$|私人|內部|本人提供的頁面例子|private\b|internal\b|confidential\b)/i.test(
-            heading[2],
-          )
-            ? level
-            : 0
-      }
-      return !hiddenAt && !section.includes('| 私人估算 |')
-    })
-    .join('')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/<[^>]*>|\*\*|`/g, '')
-    .replace(/https?:\/\/\S+/gi, '')
-    .split('\n')
-    .filter((row) => !hasContact(row) && !/(?:\d+\s*[%％]|^\|\s*:?-{3})/.test(row))
-    .map((row) =>
-      row.startsWith('|')
-        ? row
-            .slice(1, -1)
-            .split('|')
-            .map((cell) => cell.trim())
-            .join(' · ')
-        : row,
-    )
+// Private notes are never part of a résumé or public case. Project only
+// plain, non-contact lines into the browsing and search views.
+function notes(text: string) {
+  return text
+    .split(/\r?\n/)
+    .filter((row) => !hasContact(row) && !/\d+\s*[%％]/.test(row))
     .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
-export function snapshot(db: Library, location: Snapshot['location'] = 'external'): Snapshot {
-  ensure(db.scope === 'dashboard', '介面資料必須使用獨立的讀取範圍')
-  const guides = [...db.of('capabilities'), ...db.of('practice')]
-  const projectNotes = [
-    ...db.projects.values(),
-    ...db.of('employer'),
-    ...db.of('academic-project'),
-    ...db.of('git-review'),
-    ...db.positions.values(),
-    ...guides,
+export function snapshot(
+  state: State,
+  versions: Edition[],
+  location: Snapshot['location'] = 'local',
+): Snapshot {
+  const db = state.library
+  ensure(db, '請先建立工作區。')
+  const d = db.data
+  const material = [
+    ...d.projects,
+    ...d.employers,
+    ...d.education,
+    ...d.academics,
+    ...d.guides,
+    ...d.reviews,
+    ...d.positions,
+    ...d.evidence,
   ]
   const selection = resumeData(db)
-  const head = preloadApprovals(db)
-  const records = [...db.records.values()].filter(
-    (r) => !['website-project', 'positioning', 'navigation'].includes(r.type),
-  )
-  const data = {
+  const data: Snapshot = {
     location,
-    vaultTag: db.vault.id.slice(0, 8),
-    vaultKey: createHash('sha256').update(db.vault.id).digest('hex'),
-    siteIssue: db.siteIssue,
-    defaultPosition: db.vault.default_position ?? null,
-    versioned: db.history.versioned,
-    hasSiteGuide: db.of('navigation').length > 0,
+    workspaceId: state.id,
+    timezone: d.profile.timezone,
+    profileLanguages: d.profile.languages,
+    revision: state.revision,
+    versions,
+    defaultPosition: d.profile.default_position ?? null,
+    stamp: state.stamp,
     ...selection,
     ...checks(db, selection),
-    guides: guides.map((d) => ({
-      ...reference(d),
-      claims: [
-        ...new Set(
-          claimLinks(d.path, d.body)
-            .filter((c) => db.claims.get(c.id)?.work.path === c.path)
-            .map((c) => c.id),
-        ),
-      ],
+    employers: d.employers.map(reference),
+    profileStatus: d.profile.status,
+    profileGaps: d.profile.gaps,
+    guides: d.guides.map((g) => ({ ...reference(g), claims: g.claim_ids })),
+    academics: d.academics.map((a) => ({
+      ...reference(a),
+      skills: a.skill_ids,
+      background: a.context_skill_ids,
     })),
-    academics: db.of('academic-project').map((d) => ({
-      id: d.id,
-      title: d.title,
-      path: d.path,
-      skills: d.skill_ids,
-      background: d.context_skill_ids,
-    })),
-    notes: Object.fromEntries(projectNotes.map((p) => [p.id, notes(p.body)])),
-    skillNotes: Object.fromEntries([...db.skills.values()].map((s) => [s.id, notes(s.note)])),
-    reviews: db.of('git-review').map(reference),
-    pending: records.filter((r) => r.status !== 'user-confirmed' || r.gaps.length).map(reference),
-    decisions: db.register.open.map((code) => {
-      return { code, description: notes(db.register.descriptions.get(code) ?? '待確認') }
-    }),
-    sites: db.of('website-project').map((d) => {
-      const project = db.record(d.source_project_id, 'project')
-      let current = false
-      const issue = approvalIssue(db, d, head)
-      if (d.source_revision && db.history.versioned) {
-        try {
-          current = db.history.project(d.source_revision, project) === read(db.root, project.path)
-        } catch (error) {
-          if (!(error instanceof DataError)) throw error
-        }
-      }
+    notes: Object.fromEntries(material.map((p) => [p.id, notes(p.notes)])),
+    skillNotes: Object.fromEntries(d.skills.map((s) => [s.id, notes(s.note)])),
+    sources: d.sources.map(({ id, title }) => ({ id, title: notes(title) || id })),
+    reviews: d.reviews.map((item) => ({ ...reference(item), subjects: item.subject_ids })),
+    pending: material.filter((r) => r.status !== 'user-confirmed' || r.gaps.length).map(reference),
+    decisions: d.decisions
+      .filter((r) => r.state === 'open')
+      .map((r) => ({ code: r.id, description: notes(r.description) })),
+    sites: d.cases.map((c) => {
+      const approval = state.approvals.find((v) => v.id === c.id)
+      const proof = caseProof(db, c.id)
+      const ready = proof.eligible && approval?.digest === proof.digest
       return {
-        slug: d.slug,
-        title: d.title,
-        visibility: d.visibility,
-        project: d.source_project_id,
-        claims: d.bullet_ids,
-        gaps: d.gaps,
-        path: d.path,
-        reviewed: d.reviewed_on,
-        current,
-        ready: d.visibility === 'public' && current && !issue,
-        issue,
+        slug: c.id,
+        title: c.title,
+        visibility: approval ? 'public' : 'private',
+        project: c.project_id,
+        claims: c.claim_ids,
+        gaps: db.projectsById.get(c.project_id)!.gaps,
+        reviewed: approval?.approved ?? null,
+        ready,
+        eligible: proof.eligible,
+        issue: !proof.eligible
+          ? '請先核對項目、僱主及原句。'
+          : approval && !ready
+            ? '來源有變，請重新審批。'
+            : undefined,
       }
     }),
-    evidence: db.of('achievement').map((d) => ({
-      ...reference(d),
-      subject: d.subject_id,
-      claims: d.bullet_ids,
-      level: db.evidenceLevel(d),
-      reviewed: d.reviewed_on,
-      verified: db.evidenceLevel(d) === 'verified' ? d.verified_on : null,
-      review: db.reviews.get(d.id),
-      details: notes(d.body),
+    evidence: d.evidence.map((e) => ({
+      ...reference(e),
+      subject: e.subject_id,
+      claims: e.claim_ids,
+      level: db.evidenceLevel(e),
+      reviewed: e.reviewed_on,
+      verified: db.evidenceLevel(e) === 'verified' ? e.verified_on : null,
+      measured: !!e.measurement,
+      evidenceRef: e.evidence_ref,
+      review: d.reviews.find((r) => r.id === e.evidence_ref)?.id,
+      details: notes(e.notes),
     })),
   }
-  const suspended = data.sites.filter((s) => s.visibility === 'public' && !s.ready)
-  if (suspended.length) {
-    data.health[0] = {
-      ...data.health[0],
-      ok: false,
-      info: `${suspended.length} 份已標為公開的網站案例須重新核對，詳見網站案例頁。`,
-    }
-  }
-  return { ...data, stamp: db.sourceStamp }
+  if (data.sites.some((c) => c.visibility === 'public' && !c.ready))
+    data.health.push({ name: '網站授權', ok: false, info: '來源已變更，暫停公開輸出。' })
+  return data
 }

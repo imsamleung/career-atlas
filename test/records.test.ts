@@ -1,45 +1,29 @@
 import { describe, it, expect } from 'vitest'
-import { renameSync, symlinkSync, unlinkSync } from 'node:fs'
-import { join } from 'node:path'
 import { Library } from '../src/core/library.ts'
-import { createIndex } from '../src/core/index.ts'
-import { links, requireValid } from '../src/core/checks.ts'
-import { template } from '../src/core/reader.ts'
-import { contactPath } from '../src/core/layout.ts'
+import { requireValid } from '../src/core/checks.ts'
 import { find, preview, timeline } from '../src/core/search.ts'
 import { snapshot } from '../src/core/snapshot.ts'
-import { newProject, saveIndex } from '../src/core/writing.ts'
-import { fixture, root } from './fixture.ts'
+import { resumeData } from '../src/core/selection.ts'
+import { compose } from '../src/shared/compose.ts'
+import { envelope, type Dataset } from '../src/core/schema.ts'
+import { fixture, sample } from './fixture.ts'
 
-const ls = '03-projects/north/ls-title-search.md'
-const bk = '03-projects/north/bk-catalogue.md'
-const ev = '03-projects/north/ev-events.md'
-const employer = '02-employment/north.md'
-const award = '06-evidence/bay-team-award.md'
-const review = '06-evidence/2026-12-22-books-git-review.md'
-const searchEvidence = '06-evidence/ls-search-performance.md'
-
-describe('原始工作紀錄', () => {
-  const db = new Library(root)
-  it('檢查整庫及索引的永久書籤', () => {
+describe('Library and independent record identities', () => {
+  const db = new Library(sample())
+  it('looks up claims, directions, reviews and projects through stable IDs', () => {
     expect(requireValid(db)).toContain('通過')
-    const index = createIndex(db)
-    const anchors = [...index.matchAll(/<a id="p-([a-z]+)">/g)].map((m) => m[1].toUpperCase())
-    expect(anchors.sort()).toEqual([...db.projects.keys()].sort())
-    expect(index).toContain('BK1–BK8')
-    expect(index).toContain('BK9–BK11')
     expect(timeline(db)).toContain('BK · Catalogue Maintenance')
-  })
-  it('查詢整個項目、單句、方向及覆核決定', () => {
     expect(find(db, 'bk')).toContain('BK9、BK10、BK11')
-    expect(find(db, 'ls6')).toContain(searchEvidence)
+    expect(find(db, 'project-bk')).toBe(find(db, 'BK'))
+    expect(find(db, 'ls6')).toContain('result-search')
     expect(find(db, 'LS6')).toContain('java-backend')
-    expect(find(db, 'm06')).toContain('decisions.md#m06')
-    expect(find(db, 'search-performance')).toContain(searchEvidence)
+    expect(find(db, 'm06')).toContain('Review complete')
+    expect(find(db, 'result-search')).toContain('Search evidence')
     expect(preview(db, 'technical-lead')).toContain('LS4')
     expect(() => find(db, 'no-such-example-term')).toThrow('沒有相符')
+    expect(() => find(db, ' ')).toThrow('關鍵字')
   })
-  it('技能搜尋分開實作、背景及學業', () => {
+  it('distinguishes direct work, background and academic skills', () => {
     const matches = find(db, 'spring boot')
     expect(matches).toContain('實作　Clover')
     expect(matches).toContain('背景　Lantern')
@@ -47,195 +31,216 @@ describe('原始工作紀錄', () => {
     expect(matches).not.toContain('RS2')
     expect(find(db, 'python')).toContain('學業')
   })
-  it('不把聯絡資料及本機匯出檔傳到瀏覽器', () => {
-    const { dir, write, edit } = fixture()
-    edit('01-profile/profile.md', /^full_name: .*$/m, 'full_name: Private Test Name')
-    write('08-cv/exports/secret.md', 'invalid-private-output')
-    write('09-website/build/private/index.md', 'broken')
-    write(contactPath, 'private@example.invalid')
-    for (const scope of ['application', 'work', 'site', 'dashboard', 'browse'] as const) {
-      expect(new Library(dir, scope).of('contact')).toHaveLength(0)
-    }
-    const data = JSON.stringify(snapshot(new Library(dir, 'dashboard')))
-    expect(data).not.toMatch(
-      /private@example|private_terms|source_lines|profile_id|full_name|Private Test Name|:\/\/|invalid-private-output|\d+%/,
+  it('limits the dashboard projection, keeping private references in an intentional export', () => {
+    const d = sample()
+    d.projects[0].notes = 'Activity notes.\nprivate@example.invalid\nhttps://example.invalid\n30%'
+    d.skills[0].note = 'Review private@example.invalid'
+    d.evidence[0].notes = 'Attendance.\n+852 2222 3333'
+    const store = fixture(d)
+    const view = snapshot(store.read(), [])
+    expect(view.notes[d.projects[0].id]).toBe('Activity notes.')
+    expect(JSON.stringify(view)).not.toMatch(
+      /private@example|private_terms|verified_sentence|evidence_ref|2222 3333|https?:|30%|Readers can now find books/,
     )
-    expect(() => new Library(dir)).toThrow('contact.md')
-    expect(() => new Library(dir)).not.toThrow('private@example')
+    expect(store.read().library!.data.projects[0].notes).toBe(d.projects[0].notes)
   })
-  it('偵測失效的本機連結', () => {
-    const { dir, write } = fixture()
-    write('probe.md', '[ok](' + ls + '#cv-bullets)')
-    expect(links(dir, true).errors).not.toContain('probe.md')
-    write('probe.md', '[broken](' + ls + '#missing)')
-    expect(links(dir, true).errors).toContain('probe.md')
+  it('surfaces employers with no roles yet, so the first job can reuse the ID', () => {
+    const d = fixture({
+      ...envelope,
+      profile: { name: 'Tim', timezone: 'UTC' },
+      employers: [{ id: 'known', title: 'Town Gallery' }],
+    })
+    const view = snapshot(d.read(), [])
+    expect(view.employers.map((e) => e.id)).toEqual(['known'])
+    expect(view.jobs).toEqual([])
   })
-  it('連結的原句及整段代號範圍都要屬於目的檔案', () => {
-    const { dir, write } = fixture()
-    const records = new Library(dir)
-    write('probe.md', '[LS5–8](' + ls + '#cv-bullets) [BK4、BK7–BK8](' + bk + '#cv-bullets)')
-    expect(links(dir, true, records).errors.join()).not.toContain('probe.md')
-    write('probe.md', '[LS5–8](' + bk + '#cv-bullets) [BK11–BK12](' + bk + '#cv-bullets)')
-    const invalid = links(dir, true, records).errors
-    expect(invalid).toContain('probe.md · LS6')
-    expect(invalid).toContain('probe.md · BK12')
-    write('probe.md', '[LS8–LS4](' + ls + '#cv-bullets)')
-    expect(() => links(dir, true, records)).toThrow('範圍格式')
+  it('retains identical private project names at the same and different employers', () => {
+    const d = sample()
+    const ls = d.projects.find((p) => p.code === 'LS')!
+    for (const p of d.projects) p.title = ls.title
+    const lib = new Library(d)
+    expect(lib.projects.size).toBe(6)
+    expect(lib.claims.get('EV1')!.work.id).toBe('project-ev')
+    expect(lib.claims.get('LO2')!.work.id).toBe('project-lo')
   })
-  it('重建索引不跟隨指向原始資料的連結', () => {
-    const { dir, read } = fixture()
-    const db = new Library(dir)
-    const original = read(ls)
-    const path = join(dir, 'INDEX.md')
-    unlinkSync(path)
-    symlinkSync(ls, path)
-    expect(() => saveIndex(db)).toThrow('普通檔案')
-    expect(read(ls)).toBe(original)
-    unlinkSync(path)
-    saveIndex(db)
-    saveIndex(db)
-    expect(read('INDEX.md')).toEqual(createIndex(db))
+  it('accepts multiple reviews for a project and keeps evidence tied to its selected review', () => {
+    const d = sample()
+    d.reviews.push({ ...d.reviews[0], id: 'next-review', reviewed_on: '2026-12-23' })
+    d.projects.find((p) => p.code === 'LS')!.review_id = 'next-review'
+    const s = snapshot(fixture(d).read(), [])
+    expect(s.projects.find((p) => p.code === 'LS')!.review).toEqual('next-review')
+    expect(s.evidence.find((e) => e.id === 'result-search')!.review).toEqual('review-books-20261222')
   })
-})
-
-describe('命名與歸屬', () => {
-  it('同一僱主及其他僱主均可有同名項目', () => {
-    const { dir, read, write } = fixture()
-    const roles = ['role-north-java', 'role-north-senior', 'role-cedar-consultant']
-    for (const [i, code] of ['PA', 'PB', 'PC'].entries()) {
-      const file = newProject(new Library(dir), roles[i], code, 'member-portal')
-      expect(file).toBe(
-        '03-projects/' + (i < 2 ? 'north' : 'cedar') + '/' + code.toLowerCase() + '-member-portal.md',
-      )
-      expect(read(file)).not.toContain('XX1')
-    }
-    const folder = '03-projects/north/'
-    renameSync(join(dir, folder + 'pa-member-portal.md'), join(dir, folder + 'pa-profile-management.md'))
-    write('04-skills/catalog.md', read('04-skills/catalog.md') + '| `pa` | Shared initials | Example |\n')
-    const db = new Library(dir)
-    expect(db.of('project').filter((p) => p.title === 'Member Portal')).toHaveLength(3)
-    expect(find(db, 'pa')).toContain('Shared initials')
-    expect(find(db, 'PA')).toContain('pa-profile-management.md')
-    expect(createIndex(db)).toMatch(/id="p-pa".*pa-profile-management/)
-    expect(find(db, 'member portal')).toContain('PC · Member Portal')
-    expect(db.projects.get('PB')).toMatchObject({ status: 'draft', visibility: 'private' })
+  it('a stable ID may coincide with a JavaScript property name without changing a project title', () => {
+    const data = sample()
+    const role = data.roles.find((r) => r.id === 'role-cedar-consultant')!
+    role.id = 'constructor'
+    for (const p of data.projects.filter((p) => p.employer_id === 'employer-cedar')) p.role_ids = [role.id]
+    for (const c of data.claims.filter((c) => c.role_id === 'role-cedar-consultant')) c.role_id = role.id
+    const doc = compose(resumeData(new Library(data)), 'resume', 'java-backend', ['LO2'])
+    expect(doc.packet.experience[0].projects[0].title).toBe(data.projects[0].cv_title)
   })
-  it('阻止重複代號、非法路徑及舊檔覆寫', () => {
-    const { dir, read } = fixture()
-    const db = new Library(dir)
-    const create = (code: string, purpose = 'member-portal') =>
-      newProject(db, 'role-north-java', code, purpose)
-    for (const code of ['LS', 'ST', 'ls', 'P', 'PB1', '../bad']) expect(() => create(code)).toThrow()
-    for (const purpose of ['../escape', 'a/b', 'bad space', 'clover'])
-      expect(() => create('PA', purpose)).toThrow()
-    const file = create('PA')
-    const before = read(file)
-    expect(() => create('PA')).toThrow()
-    expect(() => create('PA', 'different-purpose')).toThrow()
-    expect(read(file)).toBe(before)
-  })
-  it('阻止不同僱主重用相同編號', () => {
-    const { dir, write, read } = fixture()
-    const file = newProject(new Library(dir), 'role-north-java', 'PA', 'portal')
-    write(
-      '03-projects/haven/pa-new.md',
-      read(file)
-        .replace('project-pa', 'project-pb')
-        .replace('employer-north', 'employer-haven')
-        .replace('role-north-java', 'role-haven-intern'),
-    )
-    expect(() => new Library(dir)).toThrow('代號重複')
-  })
-  it.each([
-    ['03-projects/ls-wrong.md', ls],
-    ['03-projects/haven/ls-search.md', ls],
-    ['03-projects/north/x/ls-search.md', ls],
-    ['03-projects/north/xx-search.md', ls],
-    ['06-evidence/old/bay-award.md', award],
-    ['06-evidence/hill-award.md', award],
-  ])('誤放的紀錄會被找到 %s', (bad, good) => {
-    const { dir, read, write } = fixture()
-    write(bad, read(good))
-    unlinkSync(join(dir, good))
-    expect(() => new Library(dir)).toThrow()
-  })
-  it('原始紀錄及展示範本填妥後可用', () => {
-    const { dir, write, read } = fixture()
-    const copy = (name: string) => template(dir, name)
-    write('02-employment/replace.md', copy('employer'))
-    write('03-projects/replace/xx-portal.md', copy('project').replace('employer-key.md', 'replace.md'))
-    write('06-evidence/xx-example.md', copy('achievement'))
-    write('07-positioning/replace.md', copy('positioning').replace('bullet_ids: []', 'bullet_ids: [XX1]'))
-    write('09-website/replace.md', copy('website-project'))
-    write('04-skills/catalog.md', read('04-skills/catalog.md') + copy('skill'))
-    const db = new Library(dir)
-    expect(db.claims.get('XX1')?.role?.id).toBe('role-replace')
-    expect(db.skills.has('replace-id')).toBe(true)
-    expect(preview(db, 'replace')).toContain('XX1')
-  })
-  it.each([
-    ['README.md', 'type: project', 'type: broken'],
-    ['README.md', '`replace-id`', '`Invalid_ID`'],
-    ['outputs.md', 'selected_on: null', 'selected_on: invalid'],
-    ['outputs.md', 'visibility: private', 'visibility: public'],
-  ])('完整檢查會發現經歷庫內已失效的範本 %s %s', (guide, from, to) => {
-    const { dir, edit } = fixture()
-    edit('10-templates/' + guide, from, to)
-    expect(() => requireValid(new Library(dir))).toThrow('範本')
-  })
-})
-
-describe('格式、時間及證據約束', () => {
-  it.each([
-    [employer, 'ongoing: true', 'ongoing: true\n    ongoing: true'],
-    [employer, 'end_date: null', 'end_date: "2026-11"'],
-    [employer, 'start_date: "2023-08"', 'start_date: "2023-13"'],
-    [employer, 'type: employer', 'type: project'],
-    [bk, 'BK9: role-north-senior', 'BK9: role-haven-intern'],
-    [bk, 'source: sample-source', 'source: unknown'],
-    [ev, 'launch_date: null', 'launch_date: "2026-12"'],
-    [ev, 'review-books-20261222#events', 'review-books-20261222#books'],
-    [ev, 'review-books-20261222#events', 'review-books-20261222#missing'],
-    [ls, '**LS6**', '**ZZ6**'],
-    [ls, '**LS6**', '**LS5**'],
-    [ls, '## CV bullets', '## CV bullet'],
-    [ls, '| ID | 英文原句 | 對應技能 |', '| ID | 對應技能 | 英文原句 |'],
-    ['01-profile/profile.md', '| Language | Proficiency |', '| Proficiency | Language |'],
-    ['04-skills/catalog.md', '| `java` | Java |', '| java | Java |'],
-    [ls, 'status: user-confirmed', 'status: user-confirmed\nunknown_key: 1'],
-    ['03-projects/cedar/lo-library-loans.md', 'java, spring-boot, azure-ad |', 'angular |'],
+  const invalid: [string, (d: Dataset) => void][] = [
     [
-      '03-projects/cedar/lo-library-loans.md',
-      'context_skill_ids: [angular]',
-      'context_skill_ids: [spring-boot]',
+      'unknown employer',
+      (d) => {
+        d.roles[0].employer_id = 'missing'
+      },
     ],
-    ['05-education/bay.md', '3.87 / 4.0', '5.00 / 4.0'],
-    ['05-education/bay-map.md', 'education-bay', 'education-hill'],
-    [searchEvidence, 'bullet_ids: [LS6]', 'bullet_ids: [EV4]'],
-    [searchEvidence, 'evidence_status: corroborated', 'evidence_status: verified'],
-    ['07-positioning/system-analyst.md', 'cv_extra_ids: [LS7', 'cv_extra_ids: [EV11'],
-    ['07-positioning/system-analyst.md', 'summary_ids: [EV11', 'summary_ids: [RS3'],
-    [contactPath, 'profile_id: profile-example', 'profile_id: missing'],
-    [contactPath, 'visibility: private', 'visibility: public'],
-  ])('拒絕 %s · %s', (file, from, to) => {
-    const { dir, edit } = fixture()
-    edit(file, from, to)
-    expect(() => new Library(dir)).toThrow()
-  })
-  it('多份報告可使用相同錨點，成效證據仍引用原版本', () => {
-    const { dir, read, edit, write } = fixture()
-    const next = review.replace('22-books', '23-books')
-    write(
-      next,
-      read(review)
-        .replace('id: review-books-20261222', 'id: review-books-20261223')
-        .replace('reviewed_on: "2026-12-22"', 'reviewed_on: "2026-12-23"'),
-    )
-    edit(ls, 'review-books-20261222#search', 'review-books-20261223#search')
-    const db = new Library(dir)
-    expect(db.reviews.get('project-ls')).toBe(next + '#search')
-    expect(db.reviews.get('result-search')).toBe(review + '#search')
-    edit(searchEvidence, 'review-books-20261222#search', 'review-books-20261223#search')
-    expect(() => new Library(dir)).toThrow('核對版本')
+    [
+      'duplicate role',
+      (d) => {
+        d.roles.push({ ...d.roles[0], id: 'new-role' })
+      },
+    ],
+    [
+      'duplicate claim',
+      (d) => {
+        d.claims.push({ ...d.claims[0] })
+      },
+    ],
+    [
+      'orphaned claim',
+      (d) => {
+        d.claims[0].work_id = 'missing'
+      },
+    ],
+    [
+      'misattribution',
+      (d) => {
+        d.claims[0].role_id = 'role-north-senior'
+      },
+    ],
+    [
+      'invalid prefix',
+      (d) => {
+        d.claims[1].id = 'ZZ15'
+      },
+    ],
+    [
+      'project code reuse',
+      (d) => {
+        d.projects[0].code = d.projects[1].code
+      },
+    ],
+    [
+      'employer prefix already assigned',
+      (d) => {
+        d.claims[0].id = 'BK91'
+      },
+    ],
+    [
+      'duplicate project ID',
+      (d) => {
+        d.projects.push({ ...d.projects[0] })
+      },
+    ],
+    [
+      'missing source',
+      (d) => {
+        d.projects[0].source = 'unregistered'
+      },
+    ],
+    [
+      'source and review collision',
+      (d) => {
+        d.sources[0].id = d.reviews[0].id
+      },
+    ],
+    [
+      'duplicate owner source',
+      (d) => {
+        d.sources.push({ id: 'owner', title: 'Another person' })
+      },
+    ],
+    [
+      'unregistered skill',
+      (d) => {
+        d.roles[0].skill_ids.push('ghost')
+      },
+    ],
+    [
+      'duplicate skill name',
+      (d) => {
+        d.skills.push({ ...d.skills[0], id: 'other', name: d.skills[0].name.toUpperCase() })
+      },
+    ],
+    [
+      'unsubstantiated skill',
+      (d) => {
+        d.claims[0].skill_ids.push('angular')
+      },
+    ],
+    [
+      'context as direct',
+      (d) => {
+        d.projects[0].context_skill_ids.push('java')
+      },
+    ],
+    [
+      'duplicate claim between tiers',
+      (d) => {
+        d.positions[0].extra.push(d.positions[0].primary[0])
+      },
+    ],
+    [
+      'exclusive group crossing work',
+      (d) => {
+        d.projects[0].exclusive_groups = [['LS6', 'LO2']]
+      },
+    ],
+    [
+      'two mutually exclusive defaults',
+      (d) => {
+        d.positions[0].extra.push('BK6')
+      },
+    ],
+    [
+      'unsupported summary',
+      (d) => {
+        d.positions[0].summary_ids = ['ST1']
+      },
+    ],
+    [
+      'missing target',
+      (d) => {
+        d.profile.default_position = 'unknown'
+      },
+    ],
+    [
+      'duplicate language',
+      (d) => {
+        d.profile.languages.push({ name: 'English', level: 'Basic' })
+      },
+    ],
+    [
+      'guide with missing claim',
+      (d) => {
+        d.guides[0].claim_ids = ['XX5']
+      },
+    ],
+    [
+      'evidence attached to another job',
+      (d) => {
+        d.evidence[2].claim_ids = ['ST1']
+      },
+    ],
+    [
+      'disputed without a question',
+      (d) => {
+        d.evidence[2].evidence_status = 'disputed'
+      },
+    ],
+    [
+      'website citing another project',
+      (d) => {
+        d.cases[0].claim_ids = ['EV2']
+      },
+    ],
+  ]
+  it.each(invalid)('rejects %s', (_, change) => {
+    const d = sample()
+    change(d)
+    expect(() => new Library(d)).toThrow()
   })
 })

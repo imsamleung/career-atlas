@@ -1,9 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
-import { once } from 'node:events'
-import { join } from 'node:path'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { sample } from '../../examples/library.ts'
-import { dashboardServer } from '../../src/http.ts'
+import { readFileSync } from 'node:fs'
+import { ready } from '../../src/storage/workspace.ts'
+import { withWorkspace, revise } from '../support.ts'
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const field = (page: Page, name: string) => page.locator('#entry-' + name)
@@ -12,23 +10,6 @@ const switchKind = (page: Page, name: string) =>
 const editClaim = (page: Page, id: string) =>
   page.getByRole('button', { name: new RegExp('^移除 ' + id + ' · ') })
 
-async function withSample(run: (url: string, root: string) => Promise<void>) {
-  const data = sample()
-  const server = dashboardServer(data.dir, 'selected')
-  try {
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    const address = server.address()
-    if (!address || typeof address === 'string') throw new Error('Missing local address')
-    await run('http://127.0.0.1:' + address.port, data.dir)
-  } finally {
-    server.closeAllConnections()
-    await new Promise<void>((resolve) => server.close(() => resolve()))
-    data.dispose()
-  }
-}
-
-// Never overwrite the operator's clipboard or open an OS print dialog.
 async function observeOutput(page: Page) {
   await page.addInitScript(() => {
     const record = (value: string) => {
@@ -75,15 +56,17 @@ test('履歷列印只交付中性文件標題，取消或發生錯誤後還原�
 })
 
 test('複製與列印均核對本機當前版本，爭議會阻止所有成稿輸出', async ({ page, isMobile }) => {
-  await withSample(async (url, root) => {
+  await withWorkspace(async (url, store) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
     await observeOutput(page)
-    const proof = join(root, '06-evidence/ls-search-performance.md')
-    const valid = readFileSync(proof, 'utf8')
-    const disputed = valid
-      .replace('evidence_status: corroborated', 'evidence_status: disputed')
-      .replace('gaps: []', 'gaps: [L02]')
+    function dispute(open: boolean) {
+      revise(store, (d) => {
+        const row = d.evidence.find((e) => e.id === 'result-search')!
+        row.evidence_status = open ? 'disputed' : 'corroborated'
+        row.gaps = open ? ['L02'] : []
+      })
+    }
     await page.goto(url + '/#builder')
     const copy = button(page, '複製 Markdown')
     const print = button(page, '列印 / PDF')
@@ -100,7 +83,7 @@ test('複製與列印均核對本機當前版本，爭議會阻止所有成稿�
         el.removeAttribute('data-copied')
         el.removeAttribute('data-printed')
       })
-      writeFileSync(proof, disputed)
+      dispute(true)
       await action.click()
       await expect(page.getByRole('alert')).toContainText('已暫停')
       for (const control of [copy, print, button(page, '匯出')]) await expect(control).toBeDisabled()
@@ -109,7 +92,7 @@ test('複製與列印均核對本機當前版本，爭議會阻止所有成稿�
       await button(page, '重新載入並核對').click()
       await expect(page.getByRole('alert')).toContainText('證據有爭議')
       await expect(print).toBeDisabled()
-      writeFileSync(proof, valid)
+      dispute(false)
       await button(page, '重新讀取資料').click()
       await expect(print).toBeEnabled()
       if (isMobile) await button(page, '預覽').click()
@@ -151,37 +134,35 @@ test('列印回應較慢時切換方向，不會把另一份履歷交給列印�
 })
 
 test('同名方向、總覽原句入口及重新載入的預設和自訂選句', async ({ page }) => {
-  await withSample(async (url, root) => {
-    const other = join(root, '07-positioning/editor.md')
-    writeFileSync(
-      other,
-      readFileSync(other, 'utf8')
-        .replace(/"editor"/g, '"system analyst"')
-        .replace('# editor', '# system analyst'),
-    )
-    const target = join(root, '07-positioning/system-analyst.md')
-    const initial = readFileSync(target, 'utf8')
-    const changed = initial.replace('EV11, EV2, LS6', 'EV11, EV1, LS6')
+  await withWorkspace(async (url, store) => {
+    revise(store, (d) => {
+      d.positions.find((p) => p.id === 'editor')!.title = 'system analyst'
+    })
+    function changeTarget(id: string) {
+      revise(store, (d) => {
+        d.positions.find((p) => p.id === 'system-analyst')!.primary = ['EV11', id, 'LS6']
+      })
+    }
     await page.goto(url)
     await expect(page.locator('.positions')).toContainText('system analyst · editor')
     await expect(page.locator('.positions')).toContainText('system analyst · system-analyst')
     await page.locator('.stat').filter({ hasText: '履歷原句' }).click()
     await expect(page.locator('.choice-toggle')).toHaveCount(29)
     await expect(page.locator('option:checked').first()).toHaveText('system analyst · system-analyst')
-    writeFileSync(target, changed)
+    changeTarget('EV1')
     await button(page, '重新讀取資料').click()
     await expect(editClaim(page, 'EV1')).toBeVisible()
     await expect(editClaim(page, 'EV2')).toHaveCount(0)
     await expect(button(page, '匯出')).toBeEnabled()
     await editClaim(page, 'LS6').click()
-    writeFileSync(target, initial)
+    changeTarget('EV2')
     await button(page, '重新讀取資料').click()
     await expect(button(page, '保留目前選句')).toBeVisible()
     await expect(button(page, '匯出')).toBeDisabled()
     await button(page, '保留目前選句').click()
     await button(page, '已選').click()
     await expect(page.locator('.choice-id')).toHaveText(['EV11', 'EV1'])
-    writeFileSync(target, changed)
+    changeTarget('EV1')
     await button(page, '重新讀取資料').click()
     await button(page, '使用新預設').click()
     await expect(page.locator('.choice-id')).toHaveText(['EV11', 'EV1', 'LS6'])
@@ -213,7 +194,6 @@ test('暫存欄位、技能和多行私人分工，返回時不沿用舊確認�
   await field(page, 'code').fill('qm')
   await field(page, 'title').fill('Internal reading groups')
   await field(page, 'anonymous').fill('Quarterly Meetings')
-  await button(page, '採用建議 · quarterly-meetings').click()
   const note = 'Hosted reading groups.\n\nChaired the Thursday sessions.'
   await field(page, 'contribution').fill(note)
   await field(page, 'sentence').fill('Hosted sessions.\nMet readers.')
@@ -250,7 +230,7 @@ test('暫存欄位、技能和多行私人分工，返回時不沿用舊確認�
   await expect(field(page, 'title')).toHaveValue('Planning')
   await page.route('**/api/data', async (route) => {
     const response = await route.fetch()
-    await route.fulfill({ json: { ...(await response.json()), vaultKey: 'same-short-tag-different-vault' } })
+    await route.fulfill({ json: { ...(await response.json()), workspaceId: 'different-workspace' } })
   })
   await button(page, '重新讀取資料').click()
   await expect(field(page, 'employer')).toBeVisible()
@@ -336,13 +316,17 @@ test('技能矩陣的鍵盤焦點不被固定欄蓋住，關閉詳情和搜尋�
   await expect(cells.last()).toBeFocused()
 })
 
-test('網站草稿損壞時可繼續下載履歷，修復後才恢復網站清單', async ({ page }) => {
-  await withSample(async (url, root) => {
-    const path = join(root, '09-website/catalogue.md')
-    const original = readFileSync(path, 'utf8')
+test('無效的網站草稿無法寫入，原有清單和履歷仍可使用', async ({ page }) => {
+  await withWorkspace(async (url, store) => {
     await page.goto(url + '/#builder')
     await expect(button(page, '匯出')).toBeEnabled()
-    writeFileSync(path, 'Bad YAML')
+    const stamp = store.read().stamp
+    expect(() =>
+      revise(store, (d) => {
+        d.cases[0].body = 'Bad contact@example.invalid'
+      }),
+    ).toThrow()
+    expect(store.read().stamp).toBe(stamp)
     await button(page, '匯出').click()
     const downloaded = page.waitForEvent('download')
     await button(page, '英文履歷 · Markdown').click()
@@ -351,10 +335,6 @@ test('網站草稿損壞時可繼續下載履歷，修復後才恢復網站清�
     await file.delete()
     await page.goto(url + '/#portfolio')
     await button(page, '重新讀取資料').click()
-    await expect(page.getByRole('alert')).toContainText('09-website/catalogue.md')
-    await expect(button(page, '新增私人草稿')).toBeDisabled()
-    writeFileSync(path, original)
-    await button(page, '重新檢查').click()
     await expect(page.locator('.sites')).toContainText('Catalogue improvements')
   })
 })
@@ -380,11 +360,10 @@ test('剪貼簿權限被拒仍可下載，若來源也過期則優先停用所�
 })
 
 test('晉升必須明確指定原職結束月份並在預覽確認後才寫入', async ({ page }) => {
-  await withSample(async (url, root) => {
-    const original = join(root, '02-employment/north.md')
-    const before = readFileSync(original, 'utf8')
+  await withWorkspace(async (url, store) => {
+    const before = store.read().stamp
     await page.goto(url + '/#capture')
-    await field(page, 'existing').selectOption('north')
+    await field(page, 'existing').selectOption('employer-north')
     await field(page, 'title').fill('Principal Engineer')
     await field(page, 'start').fill('2026-04')
     await page.getByText('仍在職', { exact: true }).click()
@@ -396,13 +375,17 @@ test('晉升必須明確指定原職結束月份並在預覽確認後才寫入',
     await field(page, 'previousEnd').fill('2026-03')
     await button(page, '預覽變更').click()
     await expect(page.locator('.change-review')).toContainText('結束原職位 · Library Engineer · 2026-03')
-    expect(readFileSync(original, 'utf8')).toBe(before)
+    expect(store.read().stamp).toBe(before)
     await page.locator('.change-review input').check()
     await button(page, '儲存紀錄').click()
     await expect(page.locator('.saved-entry')).toContainText('已儲存任職')
-    const text = readFileSync(original, 'utf8')
-    expect(text).toContain('Principal Engineer')
-    expect(text).toMatch(/title: Library Engineer[\s\S]*?end_date: ["']?2026-03["']?\s+ongoing: false/)
+    const data = ready(store.read())
+    expect(data.jobs.some((r) => r.title === 'Principal Engineer')).toBe(true)
+    expect(data.roles.get('role-north-senior')).toMatchObject({
+      title: 'Library Engineer',
+      end_date: '2026-03',
+      ongoing: false,
+    })
     await button(page, '繼續新增').click()
     await expect(field(page, 'title')).toHaveValue('')
     await expect(page.locator('.entry-kinds [data-dirty="true"]')).toHaveCount(0)

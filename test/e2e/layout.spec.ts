@@ -3,11 +3,16 @@ import type { Snapshot } from '../../src/shared/model.ts'
 
 // Always intercept data here. Baselines are committed and must contain only fictional material.
 const sample: Snapshot = {
-  location: 'external',
+  location: 'local',
+  workspaceId: 'example',
+  timezone: 'Asia/Hong_Kong',
+  revision: 1,
+  profileLanguages: [],
+  versions: [],
   defaultPosition: null,
-  vaultTag: 'example',
-  vaultKey: 'example',
-  versioned: false,
+  employers: [],
+  profileStatus: 'user-confirmed',
+  profileGaps: [],
   name: 'Morgan Lane',
   languages: ['English (fluent)', 'Spanish (conversational)'],
   skills: [
@@ -36,7 +41,6 @@ const sample: Snapshot = {
       source: {
         id: 'employer-sample',
         title: 'Sample Studio',
-        path: 'sample.md',
         status: 'user-confirmed',
         gaps: [],
       },
@@ -67,7 +71,6 @@ const sample: Snapshot = {
     roleId: 'role-sample',
     sourceId: 'project-example',
     title: 'Library Catalogue',
-    path: 'sample.md',
     status: 'user-confirmed',
     exclusive: [],
   })),
@@ -75,6 +78,7 @@ const sample: Snapshot = {
   evidence: [],
   academics: [],
   sites: [],
+  sources: [],
   reviews: [],
   decisions: [],
   pending: [],
@@ -84,7 +88,7 @@ const sample: Snapshot = {
   blockers: [],
   warnings: [],
   health: [],
-  files: 0,
+  recordCount: 0,
   stamp: '0'.repeat(64),
 }
 

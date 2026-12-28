@@ -1,58 +1,77 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { dashboardDist } from './paths.ts'
-import { readVault } from './core/format.ts'
-import type { Snapshot } from './shared/model.ts'
 import { z } from 'zod'
-import { DataError, ensure, report, slug, bulletPattern } from './core/schema.ts'
-import { Library } from './core/library.ts'
+import { sample } from '../examples/library.ts'
+import { dashboardDist, appRoot } from './paths.ts'
+import { DataError, ensure, report, slug, bulletPattern, exchangeSpec, timezone } from './core/schema.ts'
 import { snapshot } from './core/snapshot.ts'
-import { resumeData } from './core/selection.ts'
 import { release } from './core/disclosure.ts'
-import { prepare, saveEntry } from './core/intake.ts'
-import { manifest } from './core/writing.ts'
-import { compose, markdown, SelectionError } from './shared/compose.ts'
+import { SelectionError } from './shared/compose.ts'
+import { maxExchangeBytes, parseJson } from './shared/transfer.ts'
+import { backup } from './storage/backup.ts'
+import { Workspace, ready } from './storage/workspace.ts'
+import {
+  application,
+  checkStamp,
+  importApply,
+  importPreview,
+  initialize,
+  recordPreview,
+  recordSave,
+  reviewCase,
+  setApproval,
+  versionFile,
+} from './service.ts'
 
+const hash = z.string().regex(/^[a-f0-9]{64}$/)
+const key = z.string().regex(slug).max(120)
+const confirmed = { digest: hash, confirmed: z.literal(true) }
 const exportRequest = z.strictObject({
   format: z.enum(['cv', 'resume']),
-  key: z.string().regex(slug),
-  ids: z.array(z.string().regex(bulletPattern)).min(1),
-  stamp: z.string().regex(/^[a-f0-9]{64}$/),
-  output: z.enum(['markdown', 'json', 'manifest']),
+  key,
+  ids: z.array(z.string().regex(bulletPattern)).min(1).max(20000),
+  stamp: hash,
+  output: z.enum(['markdown', 'json', 'version']),
 })
-
-const intakeRequest = z.strictObject({
-  stamp: z.string().regex(/^[a-f0-9]{64}$/),
-  entry: z.unknown(),
-  digest: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/)
-    .optional(),
-  confirmed: z.literal(true).optional(),
-})
-async function parseRequest<T>(req: IncomingMessage, schema: z.ZodType<T>) {
-  let body = ''
-  req.setEncoding('utf8')
+const intakeRequest = z.strictObject({ stamp: hash, entry: z.unknown() })
+const applyRequest = intakeRequest.extend(confirmed)
+const exchangeRequest = z.strictObject({ stamp: hash, document: z.unknown() })
+const mergeRequest = exchangeRequest.extend(confirmed)
+async function readBody<T>(req: IncomingMessage, schema: z.ZodType<T>, max = 65536): Promise<T> {
+  const chunks: Buffer[] = []
+  let bytes = 0
   for await (const chunk of req) {
-    body += chunk
-    ensure(body.length <= 32768, '請求超出限制')
+    bytes += chunk.length
+    ensure(bytes <= max, '請求超出限制。')
+    chunks.push(chunk)
   }
+  let raw
   try {
-    return schema.parse(JSON.parse(body))
+    raw = parseJson(new TextDecoder('utf8', { fatal: true }).decode(Buffer.concat(chunks)))
   } catch {
-    throw new DataError('請求格式錯誤')
+    throw new DataError('請使用有效的 UTF-8 JSON，不可重複欄位。')
   }
+  const parsed = schema.safeParse(raw)
+  ensure(parsed.success, '請求格式錯誤，請重新預覽並確認所有必要資料。')
+  return parsed.data
 }
 function reply(res: ServerResponse, code: number, content: unknown) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' })
   res.end(JSON.stringify(content))
 }
+export function demoStore() {
+  const store = new Workspace()
+  const state = store.read()
+  const document = sample()
+  const preview = importPreview(state, state.stamp, document)
+  importApply(store, state.stamp, document, preview.digest!)
+  return store
+}
 
-// No general file handler, Vite source server, filesystem endpoint or remote binding.
-export function dashboardServer(root: string, location: Snapshot['location'] = 'external') {
-  const dist = dashboardDist
-  const vaultId = readVault(root).id
+// Only the bundled interface and named operations are addressable. No URL
+// or JSON request may choose a database, a filesystem path or a process.
+export function dashboardServer(store: Workspace, demoOnly = false) {
   const types: Record<string, string> = {
     css: 'text/css',
     js: 'text/javascript',
@@ -60,14 +79,21 @@ export function dashboardServer(root: string, location: Snapshot['location'] = '
     svg: 'image/svg+xml',
   }
   const assets = new Map<string, { type: string; content: Buffer }>()
-  assets.set('/', { type: 'text/html; charset=utf-8', content: readFileSync(join(dist, 'index.html')) })
-  for (const entry of readdirSync(join(dist, 'assets'), { withFileTypes: true })) {
+  const index = { type: 'text/html; charset=utf-8', content: readFileSync(join(dashboardDist, 'index.html')) }
+  assets.set('/', index)
+  assets.set('/?demo', index)
+  for (const entry of readdirSync(join(dashboardDist, 'assets'), { withFileTypes: true })) {
     const type = types[entry.name.split('.').at(-1)!]
     if (entry.isFile() && typeof type === 'string')
-      assets.set('/assets/' + entry.name, { type, content: readFileSync(join(dist, 'assets', entry.name)) })
+      assets.set('/assets/' + entry.name, {
+        type,
+        content: readFileSync(join(dashboardDist, 'assets', entry.name)),
+      })
   }
-  return createServer(async (req, res) => {
+  let sandbox: Workspace | undefined
+  const server = createServer(async (req, res) => {
     const local = `127.0.0.1:${req.socket.localPort}`
+    const origin = 'http://' + local
     const url = req.url ?? ''
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -78,7 +104,7 @@ export function dashboardServer(root: string, location: Snapshot['location'] = '
       'Content-Security-Policy',
       "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
     )
-    if (req.headers.host !== local || (req.headers.origin && req.headers.origin !== 'http://' + local))
+    if (req.headers.host !== local || (req.headers.origin && req.headers.origin !== origin))
       return reply(res, 403, { error: '僅供本機使用' })
     const asset = assets.get(url)
     if (asset && req.method === 'GET') {
@@ -89,48 +115,107 @@ export function dashboardServer(root: string, location: Snapshot['location'] = '
     if (
       req.headers['x-career-client'] !== 'dashboard' ||
       (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')
-    ) {
+    )
       return reply(res, 403, { error: '請從本機介面查閱' })
-    }
     try {
-      ensure(readVault(root).id === vaultId, '經歷庫 ID 有變，請核對路徑並重新啟動服務。')
-      if (url === '/api/data' && req.method === 'GET')
-        return reply(res, 200, snapshot(new Library(root, 'dashboard'), location))
-      if ((url === '/api/records/preview' || url === '/api/records/save') && req.method === 'POST') {
+      const inDemo = url.startsWith('/api/demo/')
+      const path = url.slice(inDemo ? '/api/demo/'.length : '/api/'.length)
+      const workspace = inDemo && !demoOnly ? (sandbox ??= demoStore()) : store
+      if (req.method === 'GET') {
+        if (path === 'data') {
+          const state = workspace.read()
+          return reply(
+            res,
+            200,
+            state.library
+              ? snapshot(state, workspace.versions(), inDemo || demoOnly ? 'demo' : 'local')
+              : { setup: true, stamp: state.stamp },
+          )
+        }
+        if (path === 'exchange/schema') return reply(res, 200, exchangeSpec())
+        if (path === 'exchange/example')
+          return reply(
+            res,
+            200,
+            JSON.parse(readFileSync(join(appRoot, 'examples', 'first.atlas.json'), 'utf8')),
+          )
+        const site = /^site\/([a-z0-9-]+)$/.exec(path)
+        if (site) {
+          const state = workspace.read()
+          return reply(res, 200, release(ready(state), state.approvals, site[1]))
+        }
+      }
+      if (req.method === 'POST' && path !== 'data') {
         if (
-          req.headers.origin !== 'http://' + local ||
+          req.headers.origin !== origin ||
           req.headers['content-type']?.split(';')[0] !== 'application/json'
         )
           return reply(res, 403, { error: '請從本機介面操作。' })
-        const input = await parseRequest(req, intakeRequest)
-        ensure(readVault(root).id === vaultId, '經歷庫已變更，請重新連接。')
-        const db = new Library(root, 'dashboard')
-        ensure(db.sourceStamp === input.stamp, '資料已更新，請重新載入後核對。')
-        if (url === '/api/records/preview') return reply(res, 200, prepare(db, input.entry).preview)
-        ensure(input.confirmed && input.digest, '請先預覽並確認內容。')
-        return reply(res, 201, saveEntry(db, input.entry, input.digest))
-      }
-      if (url === '/api/export' && req.method === 'POST') {
-        const input = await parseRequest(req, exportRequest)
-        ensure(readVault(root).id === vaultId, '經歷庫已變更，請重新連接。')
-        const db = new Library(root, 'application')
-        ensure(input.stamp === db.sourceStamp, '資料已更新，請重新載入後核對選句。')
-        const { packet, ids } = compose(resumeData(db), input.format, input.key, input.ids)
-        if (input.output === 'manifest') {
-          const file = manifest(db, input.key, input.format, ids)
-          return reply(res, 200, { filename: file.path.split('/').at(-1), text: file.text })
+        if (path === 'workspace') {
+          const { stamp, name, zone } = await readBody(
+            req,
+            z.strictObject({ stamp: hash, name: z.string().min(1).max(140), zone: timezone }),
+          )
+          return reply(res, 201, initialize(workspace, stamp, name, zone))
         }
-        const json = input.output === 'json'
-        return reply(res, 200, {
-          filename: input.key + '-' + input.format + (json ? '.json' : '.md'),
-          text: json ? JSON.stringify(packet, null, 2) + '\n' : markdown(packet),
-        })
+        if (path === 'exchange/preview') {
+          const { stamp, document } = await readBody(req, exchangeRequest, maxExchangeBytes + 1024)
+          return reply(res, 200, importPreview(workspace.read(), stamp, document))
+        }
+        if (path === 'exchange/merge') {
+          const { stamp, document, digest } = await readBody(req, mergeRequest, maxExchangeBytes + 1024)
+          return reply(res, 200, importApply(workspace, stamp, document, digest))
+        }
+        if (path === 'backup') {
+          const { stamp } = await readBody(req, z.strictObject({ stamp: hash, confirmed: z.literal(true) }))
+          return reply(res, 201, backup(workspace, stamp))
+        }
+        if (path === 'exchange/export') {
+          const { stamp } = await readBody(req, z.strictObject({ stamp: hash, confirmed: z.literal(true) }))
+          const state = workspace.read()
+          checkStamp(state, stamp)
+          return reply(res, 200, ready(state).data)
+        }
+        if (path === 'records/preview' || path === 'edit/preview') {
+          const { stamp, entry } = await readBody(req, intakeRequest)
+          return reply(
+            res,
+            200,
+            recordPreview(workspace.read(), stamp, path.startsWith('edit') ? 'edit' : 'entry', entry),
+          )
+        }
+        if (path === 'records/save' || path === 'edit/save') {
+          const { stamp, entry, digest } = await readBody(req, applyRequest)
+          return reply(
+            res,
+            201,
+            recordSave(workspace, stamp, path.startsWith('edit') ? 'edit' : 'entry', entry, digest),
+          )
+        }
+        if (path === 'export')
+          return reply(res, 200, application(workspace, await readBody(req, exportRequest, 512 * 1024)))
+        if (path === 'versions/open') {
+          const { stamp, id } = await readBody(req, z.strictObject({ stamp: hash, id: z.uuid() }))
+          checkStamp(workspace.read(), stamp)
+          return reply(res, 200, versionFile(workspace.version(id)))
+        }
+        if (path === 'cases/review') {
+          const { stamp, id } = await readBody(req, z.strictObject({ stamp: hash, id: key }))
+          return reply(res, 200, reviewCase(workspace.read(), stamp, id))
+        }
+        if (path === 'cases/approval') {
+          const { stamp, id, digest } = await readBody(
+            req,
+            z.strictObject({ stamp: hash, id: key, confirmed: z.literal(true), digest: hash.nullable() }),
+          )
+          return reply(res, 200, setApproval(workspace, stamp, id, digest))
+        }
       }
-      const site = /^\/api\/site\/([a-z0-9-]+)$/.exec(url)
-      if (site && req.method === 'GET') return reply(res, 200, release(new Library(root, 'site'), site[1]))
       return reply(res, 404, { error: '找不到指定操作' })
     } catch (error) {
       return reply(res, 422, { error: error instanceof SelectionError ? error.message : report(error) })
     }
   })
+  server.once('close', () => sandbox?.close())
+  return server
 }

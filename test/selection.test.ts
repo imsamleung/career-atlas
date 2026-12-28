@@ -3,10 +3,10 @@ import { Library } from '../src/core/library.ts'
 import { resumeData } from '../src/core/selection.ts'
 import { compose, markdown } from '../src/shared/compose.ts'
 import { defaults } from '../src/shared/model.ts'
-import { fixture, root } from './fixture.ts'
+import { sample } from './fixture.ts'
 
 describe('英文履歷取材', () => {
-  const db = new Library(root, 'application')
+  const db = new Library(sample())
   const data = resumeData(db)
   for (const position of data.positions) {
     for (const format of ['cv', 'resume'] as const) {
@@ -58,7 +58,7 @@ describe('英文履歷取材', () => {
   it('只在有關選句提示待覆核的佐證，核對事項不進成稿', () => {
     const withTeamCount = compose(data, 'resume', 'java-backend', ['EX13'])
     const other = compose(data, 'resume', 'java-backend', ['EX12'])
-    const path = '06-evidence/ex-group-counts.md'
+    const path = 'result-exhibition'
     expect(withTeamCount.warnings.join()).toContain(path)
     expect(other.warnings.join()).not.toContain(path)
     expect(markdown(withTeamCount.packet)).not.toContain(path)
@@ -81,11 +81,12 @@ describe('英文履歷取材', () => {
     }
   })
   it('有爭議的證據和來源草稿禁止取材', () => {
-    const { dir, edit } = fixture()
-    edit('06-evidence/ls-search-performance.md', 'evidence_status: corroborated', 'evidence_status: disputed')
-    edit('06-evidence/ls-search-performance.md', 'gaps: []', 'gaps: [L02]')
-    edit('03-projects/cedar/lo-library-loans.md', /^status: .*$/m, 'status: draft')
-    const blocked = resumeData(new Library(dir, 'application'))
+    const copy = sample()
+    const evidence = copy.evidence.find((e) => e.id === 'result-search')!
+    evidence.evidence_status = 'disputed'
+    evidence.gaps = ['L02']
+    copy.projects.find((p) => p.code === 'LO')!.status = 'draft'
+    const blocked = resumeData(new Library(copy))
     expect(() => compose(blocked, 'resume', 'java-backend', ['LS6'])).toThrow('爭議')
     expect(() => compose(blocked, 'resume', 'java-backend', ['LO2'])).toThrow('草稿')
     expect(compose(blocked, 'resume', 'java-backend', ['LS8']).ids).toEqual(['LS8'])
@@ -93,10 +94,10 @@ describe('英文履歷取材', () => {
   it.each(['Clover', 'private@example.invalid', 'https://example.invalid', '50%', '+852 8888 9999'])(
     '拒絕原句中的敏感文字 %s',
     (term) => {
-      const { dir, edit } = fixture()
-      edit('03-projects/cedar/lo-library-loans.md', 'Built the loan API', 'Built the ' + term + ' backend')
-      expect(() => new Library(dir, 'application')).toThrow('聯絡資料')
-      expect(() => new Library(dir, 'application')).not.toThrow(term)
+      const copy = sample()
+      copy.claims.find((c) => c.id === 'LO2')!.text = 'Built the ' + term + ' backend'
+      expect(() => new Library(copy)).toThrow('聯絡資料')
+      expect(() => new Library(copy)).not.toThrow(term)
     },
   )
 })

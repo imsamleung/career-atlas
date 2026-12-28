@@ -1,0 +1,632 @@
+{
+  "format": "career-atlas",
+  "version": 1,
+  "profile": {
+    "name": "Morgan Lane",
+    "timezone": "Asia/Hong_Kong",
+    "languages": [
+      {
+        "name": "English",
+        "level": "Fluent"
+      }
+    ],
+    "default_position": "system-analyst",
+    "status": "user-confirmed"
+  },
+  "sources": [
+    {
+      "id": "sample-source",
+      "title": "Fictional source"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "L02",
+      "description": "Check permission",
+      "state": "open"
+    },
+    {
+      "id": "M06",
+      "description": "Review complete",
+      "state": "resolved"
+    }
+  ],
+  "skills": [
+    {
+      "id": "java",
+      "name": "Java",
+      "group": "Tools"
+    },
+    {
+      "id": "sql",
+      "name": "SQL",
+      "group": "Tools"
+    },
+    {
+      "id": "analysis",
+      "name": "Analysis",
+      "group": "Tools"
+    },
+    {
+      "id": "writing",
+      "name": "Writing",
+      "group": "Tools"
+    },
+    {
+      "id": "api",
+      "name": "API integration",
+      "group": "Tools"
+    },
+    {
+      "id": "crm",
+      "name": "Salesforce",
+      "group": "Tools"
+    },
+    {
+      "id": "database",
+      "name": "Oracle Database",
+      "group": "Tools"
+    },
+    {
+      "id": "spring-boot",
+      "name": "Spring Boot",
+      "group": "Tools"
+    },
+    {
+      "id": "spring-services",
+      "name": "Spring Boot microservices",
+      "group": "Tools"
+    },
+    {
+      "id": "azure-ad",
+      "name": "Azure AD",
+      "group": "Tools"
+    },
+    {
+      "id": "angular",
+      "name": "Angular",
+      "group": "Tools"
+    },
+    {
+      "id": "python",
+      "name": "Python",
+      "group": "Tools"
+    },
+    {
+      "id": "design",
+      "name": "Studio Art",
+      "group": "Tools"
+    }
+  ],
+  "employers": [
+    {
+      "id": "employer-cedar",
+      "title": "Cedar Studio",
+      "status": "user-confirmed"
+    },
+    {
+      "id": "employer-haven",
+      "title": "Haven Reading Room",
+      "status": "user-confirmed"
+    },
+    {
+      "id": "employer-north",
+      "title": "North Archive",
+      "status": "user-confirmed"
+    }
+  ],
+  "roles": [
+    {
+      "id": "role-cedar-consultant",
+      "title": "Application Assistant",
+      "start_date": "2021-03",
+      "end_date": "2023-06",
+      "ongoing": false,
+      "skill_ids": ["java"],
+      "employer_id": "employer-cedar"
+    },
+    {
+      "id": "role-haven-intern",
+      "title": "Assistant",
+      "start_date": "2020-05",
+      "end_date": "2020-07",
+      "ongoing": false,
+      "engagement": "internship",
+      "skill_ids": [],
+      "employer_id": "employer-haven"
+    },
+    {
+      "id": "role-north-senior",
+      "title": "Library Engineer",
+      "start_date": "2025-01",
+      "end_date": null,
+      "ongoing": true,
+      "skill_ids": [],
+      "employer_id": "employer-north"
+    },
+    {
+      "id": "role-north-java",
+      "title": "Systems Developer",
+      "start_date": "2023-08",
+      "end_date": "2024-12",
+      "ongoing": false,
+      "skill_ids": [],
+      "employer_id": "employer-north"
+    }
+  ],
+  "projects": [
+    {
+      "id": "project-lo",
+      "code": "LO",
+      "title": "Clover Loans",
+      "status": "user-confirmed",
+      "source": "sample-source",
+      "cv_title": "Loans",
+      "cv_titles_by_role": {},
+      "employer_id": "employer-cedar",
+      "skill_ids": ["java", "spring-boot", "azure-ad", "api"],
+      "context_skill_ids": ["angular"],
+      "private_terms": ["Clover"],
+      "delivery_status": "fully-launched",
+      "exclusive_groups": [],
+      "project_role": "Engineer",
+      "role_ids": ["role-cedar-consultant"],
+      "notes": "Worked with librarians on Loans."
+    },
+    {
+      "id": "project-rs",
+      "code": "RS",
+      "title": "Lantern Returns",
+      "status": "user-confirmed",
+      "source": "sample-source",
+      "cv_title": "Returns",
+      "cv_titles_by_role": {},
+      "employer_id": "employer-cedar",
+      "skill_ids": ["sql"],
+      "context_skill_ids": ["spring-boot", "spring-services"],
+      "private_terms": ["Lantern"],
+      "delivery_status": "fully-launched",
+      "exclusive_groups": [],
+      "project_role": "Engineer",
+      "role_ids": ["role-cedar-consultant"],
+      "notes": "Worked with librarians on Returns."
+    },
+    {
+      "id": "project-bk",
+      "code": "BK",
+      "title": "Wren Catalogue Upgrade",
+      "status": "user-confirmed",
+      "source": "sample-source",
+      "cv_title": "Catalogue Upgrade",
+      "cv_titles_by_role": {
+        "role-north-senior": "Catalogue Maintenance"
+      },
+      "employer_id": "employer-north",
+      "skill_ids": ["java", "crm", "database"],
+      "context_skill_ids": [],
+      "private_terms": ["Wren"],
+      "delivery_status": "fully-launched",
+      "exclusive_groups": [["BK2", "BK6"]],
+      "project_role": "Engineer",
+      "role_ids": ["role-north-java", "role-north-senior"],
+      "review_id": "review-books-20261222",
+      "notes": "Worked with librarians on Catalogue Upgrade."
+    },
+    {
+      "id": "project-ev",
+      "code": "EV",
+      "title": "Acorn Reading Events",
+      "status": "user-confirmed",
+      "source": "sample-source",
+      "cv_title": "Reading Events",
+      "cv_titles_by_role": {},
+      "employer_id": "employer-north",
+      "skill_ids": ["java", "analysis", "writing"],
+      "context_skill_ids": [],
+      "private_terms": ["Acorn"],
+      "delivery_status": "in-development",
+      "exclusive_groups": [["EV4", "EV7"]],
+      "project_role": "Engineer",
+      "role_ids": ["role-north-senior"],
+      "review_id": "review-books-20261222",
+      "notes": "Worked with librarians on Reading Events."
+    },
+    {
+      "id": "project-ex",
+      "code": "EX",
+      "title": "Falcon Exhibits",
+      "status": "user-confirmed",
+      "source": "sample-source",
+      "cv_title": "Exhibits",
+      "cv_titles_by_role": {},
+      "employer_id": "employer-north",
+      "skill_ids": ["java"],
+      "context_skill_ids": [],
+      "private_terms": ["Falcon"],
+      "delivery_status": "fully-launched",
+      "exclusive_groups": [],
+      "project_role": "Engineer",
+      "role_ids": ["role-north-java"],
+      "notes": "Worked with librarians on Exhibits."
+    },
+    {
+      "id": "project-ls",
+      "code": "LS",
+      "title": "Pebble Title Search",
+      "status": "user-confirmed",
+      "source": "sample-source",
+      "cv_title": "Title Search",
+      "cv_titles_by_role": {},
+      "employer_id": "employer-north",
+      "skill_ids": ["java", "sql"],
+      "context_skill_ids": [],
+      "private_terms": ["Pebble"],
+      "delivery_status": "fully-launched",
+      "exclusive_groups": [],
+      "project_role": "Engineer",
+      "role_ids": ["role-north-senior"],
+      "review_id": "review-books-20261222",
+      "notes": "Worked with librarians on Title Search."
+    }
+  ],
+  "claims": [
+    {
+      "id": "ST1",
+      "text": "Helped run the annual book fair.",
+      "role_id": "role-cedar-consultant",
+      "work_id": "employer-cedar",
+      "skill_ids": []
+    },
+    {
+      "id": "LO2",
+      "text": "Built the loan API for branch staff.",
+      "role_id": "role-cedar-consultant",
+      "work_id": "project-lo",
+      "skill_ids": ["java", "spring-boot", "azure-ad"]
+    },
+    {
+      "id": "LO3",
+      "text": "Connected the portal to the loans API.",
+      "role_id": "role-cedar-consultant",
+      "work_id": "project-lo",
+      "skill_ids": ["api"]
+    },
+    {
+      "id": "RS2",
+      "text": "Checked return records against the catalogue.",
+      "role_id": "role-cedar-consultant",
+      "work_id": "project-rs",
+      "skill_ids": ["sql"]
+    },
+    {
+      "id": "RS3",
+      "text": "Added reports for expired loans.",
+      "role_id": "role-cedar-consultant",
+      "work_id": "project-rs",
+      "skill_ids": ["sql"]
+    },
+    {
+      "id": "BK1",
+      "text": "Checked catalogue collection 1 for indexing errors.",
+      "role_id": "role-north-java",
+      "work_id": "project-bk",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "BK2",
+      "text": "Checked catalogue collection 2 for indexing errors.",
+      "role_id": "role-north-java",
+      "work_id": "project-bk",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "BK3",
+      "text": "Checked catalogue collection 3 for indexing errors.",
+      "role_id": "role-north-java",
+      "work_id": "project-bk",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "BK4",
+      "text": "Checked catalogue collection 4 for indexing errors.",
+      "role_id": "role-north-java",
+      "work_id": "project-bk",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "BK5",
+      "text": "Checked catalogue collection 5 for indexing errors.",
+      "role_id": "role-north-java",
+      "work_id": "project-bk",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "BK6",
+      "text": "Checked catalogue collection 6 for indexing errors.",
+      "role_id": "role-north-java",
+      "work_id": "project-bk",
+      "skill_ids": ["crm"]
+    },
+    {
+      "id": "BK7",
+      "text": "Checked catalogue collection 7 for indexing errors.",
+      "role_id": "role-north-java",
+      "work_id": "project-bk",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "BK8",
+      "text": "Checked catalogue collection 8 for indexing errors.",
+      "role_id": "role-north-java",
+      "work_id": "project-bk",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "BK9",
+      "text": "Checked catalogue collection 9 for indexing errors.",
+      "role_id": "role-north-senior",
+      "work_id": "project-bk",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "BK10",
+      "text": "Checked catalogue collection 10 for indexing errors.",
+      "role_id": "role-north-senior",
+      "work_id": "project-bk",
+      "skill_ids": ["database"]
+    },
+    {
+      "id": "BK11",
+      "text": "Checked catalogue collection 11 for indexing errors.",
+      "role_id": "role-north-senior",
+      "work_id": "project-bk",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "EV1",
+      "text": "Mapped the registration process.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ev",
+      "skill_ids": ["analysis"]
+    },
+    {
+      "id": "EV2",
+      "text": "Wrote acceptance criteria for librarians.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ev",
+      "skill_ids": ["writing"]
+    },
+    {
+      "id": "EV4",
+      "text": "Built a booking form for reading groups.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ev",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "EV7",
+      "text": "Implemented online registration for library events.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ev",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "EV10",
+      "text": "Reviewed generated descriptions before publication.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ev",
+      "skill_ids": ["writing"]
+    },
+    {
+      "id": "EV11",
+      "text": "Documented the booking rules with librarians.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ev",
+      "skill_ids": ["analysis", "writing"]
+    },
+    {
+      "id": "EX12",
+      "text": "Maintained an exhibit catalogue.",
+      "role_id": "role-north-java",
+      "work_id": "project-ex",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "EX13",
+      "text": "Worked with a team to organise three exhibitions.",
+      "role_id": "role-north-java",
+      "work_id": "project-ex",
+      "skill_ids": []
+    },
+    {
+      "id": "LS4",
+      "text": "Designed the title index.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ls",
+      "skill_ids": ["sql"]
+    },
+    {
+      "id": "LS5",
+      "text": "Indexed branch locations.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ls",
+      "skill_ids": ["sql"]
+    },
+    {
+      "id": "LS6",
+      "text": "Improved title search by batching database reads.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ls",
+      "skill_ids": ["java", "sql"]
+    },
+    {
+      "id": "LS7",
+      "text": "Added author suggestions.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ls",
+      "skill_ids": ["java"]
+    },
+    {
+      "id": "LS8",
+      "text": "Tested spelling variations.",
+      "role_id": "role-north-senior",
+      "work_id": "project-ls",
+      "skill_ids": ["java"]
+    }
+  ],
+  "education": [
+    {
+      "id": "education-bay",
+      "title": "Bay School",
+      "status": "user-confirmed",
+      "qualification": "Diploma in Computing",
+      "cgpa": "3.87 / 4.0",
+      "start_date": "2018-09",
+      "end_date": "2020-06",
+      "cv_award_ids": ["award-team"]
+    }
+  ],
+  "academics": [
+    {
+      "id": "student-map",
+      "title": "Community Map",
+      "status": "user-confirmed",
+      "education_id": "education-bay",
+      "skill_ids": ["python"],
+      "context_skill_ids": ["design"]
+    }
+  ],
+  "reviews": [
+    {
+      "id": "review-books-20261222",
+      "title": "Technical review",
+      "status": "user-confirmed",
+      "subject_ids": ["project-bk", "project-ev", "project-ls"],
+      "reviewed_on": "2026-12-22",
+      "notes": "Catalogue, events and title search implementation reviewed."
+    }
+  ],
+  "evidence": [
+    {
+      "id": "award-team",
+      "title": "Design Prize",
+      "status": "user-confirmed",
+      "evidence_status": "corroborated",
+      "evidence_ref": "sample-source",
+      "event_name": "Bay Fair",
+      "award_year": "2020",
+      "recipient_type": "team",
+      "subject_id": "student-map",
+      "claim_ids": [],
+      "notes": ""
+    },
+    {
+      "id": "result-exhibition",
+      "title": "Exhibition evidence",
+      "status": "needs-confirmation",
+      "evidence_status": "corroborated",
+      "evidence_ref": "sample-source",
+      "subject_id": "project-ex",
+      "claim_ids": ["EX13"],
+      "notes": "Exhibitions delivered as a team."
+    },
+    {
+      "id": "result-search",
+      "title": "Search evidence",
+      "status": "user-confirmed",
+      "evidence_status": "corroborated",
+      "evidence_ref": "review-books-20261222",
+      "subject_id": "project-ls",
+      "claim_ids": ["LS6"],
+      "notes": "The change is recorded. No time was measured."
+    }
+  ],
+  "positions": [
+    {
+      "id": "catalogue",
+      "title": "catalogue",
+      "primary": ["BK10", "BK2"],
+      "extra": ["LS7"],
+      "skill_ids": ["database", "java"],
+      "summary": "Library specialist with experience in reader services.",
+      "summary_ids": ["BK10"],
+      "status": "user-confirmed",
+      "notes": "Choose examples of reader services."
+    },
+    {
+      "id": "editor",
+      "title": "editor",
+      "primary": ["EV2", "EV10"],
+      "extra": ["LS7"],
+      "skill_ids": ["writing"],
+      "summary": "Library specialist with experience in reader services.",
+      "summary_ids": ["EV2"],
+      "status": "user-confirmed",
+      "notes": "Choose examples of reader services."
+    },
+    {
+      "id": "java-backend",
+      "title": "java backend",
+      "primary": ["LO2", "LO3", "LS6", "BK6", "BK10"],
+      "extra": ["EX12"],
+      "skill_ids": ["api", "crm", "database", "java"],
+      "summary": "Library specialist with experience in reader services.",
+      "summary_ids": ["LO2"],
+      "status": "user-confirmed",
+      "notes": "Choose examples of reader services."
+    },
+    {
+      "id": "reporting",
+      "title": "reporting",
+      "primary": ["RS2", "LO3"],
+      "extra": ["ST1"],
+      "skill_ids": ["sql", "api"],
+      "summary": "Library specialist with experience in reader services.",
+      "summary_ids": ["RS2"],
+      "status": "user-confirmed",
+      "notes": "Choose examples of reader services."
+    },
+    {
+      "id": "system-analyst",
+      "title": "system analyst",
+      "primary": ["EV11", "EV2", "LS6"],
+      "extra": ["LS7"],
+      "skill_ids": ["analysis", "writing", "java"],
+      "summary": "Library specialist with experience in reader services.",
+      "summary_ids": ["EV11"],
+      "status": "user-confirmed",
+      "notes": "Choose examples of reader services."
+    },
+    {
+      "id": "technical-lead",
+      "title": "technical lead",
+      "primary": ["LS4", "EV7", "EX13"],
+      "extra": ["LS8"],
+      "skill_ids": ["java", "sql"],
+      "summary": "Library specialist with experience in reader services.",
+      "summary_ids": ["LS4"],
+      "status": "user-confirmed",
+      "notes": "Choose examples of reader services."
+    }
+  ],
+  "guides": [
+    {
+      "id": "practice-ai",
+      "title": "Assisted writing",
+      "skill_ids": ["writing"],
+      "claim_ids": ["EV10"],
+      "notes": "Review generated descriptions and check examples.",
+      "status": "user-confirmed"
+    }
+  ],
+  "cases": [
+    {
+      "id": "catalogue",
+      "project_id": "project-ls",
+      "title": "Catalogue improvements",
+      "claim_ids": ["LS6"],
+      "description": "A catalogue for regional reading rooms.",
+      "body": "Readers can now find books across branches."
+    }
+  ]
+}

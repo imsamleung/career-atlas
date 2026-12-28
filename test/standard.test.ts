@@ -1,102 +1,92 @@
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, dirname, resolve } from 'node:path'
-import { describe, it, expect } from 'vitest'
-import { appRoot, within } from '../src/paths.ts'
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { Ajv2020 } from 'ajv/dist/2020.js'
+import formats from 'ajv-formats'
+import { appRoot } from '../src/paths.ts'
+import { exchangeSpec, envelope, parseExchange } from '../src/core/schema.ts'
+import { decode, planMerge } from '../src/core/exchange.ts'
 import { Library } from '../src/core/library.ts'
-import { requireValid } from '../src/core/checks.ts'
-import { resumeData } from '../src/core/selection.ts'
-import { saveIndex } from '../src/core/writing.ts'
-import { compose } from '../src/shared/compose.ts'
-import { standard } from '../src/core/format.ts'
-import { siteBundle } from '../src/core/disclosure.ts'
-import { fixture } from './fixture.ts'
+import { atlasVersion } from '../src/version.ts'
+import { maxExchangeBytes } from '../src/shared/transfer.ts'
+import { example, sample } from './fixture.ts'
 
-const guide = readFileSync(join(appRoot, 'docs/standard.md'), 'utf8')
+const schema = JSON.parse(readFileSync(join(appRoot, 'schema', 'atlas-v1.schema.json'), 'utf8'))
+const validate = formats(new Ajv2020({ strict: true })).compile(schema)
 
-describe('Career Vault v1 documentation', () => {
-  it('builds both applications from the non-technical example, with no sample library or Git required', () => {
-    const root = mkdtempSync(join(tmpdir(), 'atlas-spec-'))
-    try {
-      const blocks = [...guide.matchAll(/^### `([a-z0-9./-]+)`\n\n```(?:yaml|markdown)\n([\s\S]*?)^```$/gm)]
-      expect(blocks.map((b) => b[1])).toEqual([
-        'career-vault.yml',
-        '01-profile/profile.md',
-        '02-employment/harbour.md',
-        '07-positioning/outreach.md',
-      ])
-      for (const [, file, text] of blocks) {
-        const target = join(root, file)
-        mkdirSync(dirname(target), { recursive: true })
-        writeFileSync(target, text, { flag: 'wx' })
-      }
-      const db = new Library(root)
-      expect(requireValid(db)).toContain('2 句素材')
-      saveIndex(db)
-      expect(requireValid(new Library(root))).toContain('1 個方向')
-      const data = resumeData(db)
-      expect(compose(data, 'resume', 'outreach').ids).toEqual(['HA1'])
-      expect(compose(data, 'cv', 'outreach').ids).toEqual(['HA1', 'HA2'])
-      expect(siteBundle(new Library(root, 'site'))).toEqual({ version: 1, projects: [] })
-    } finally {
-      rmSync(root, { recursive: true, force: true })
+describe('Single external exchange contract', () => {
+  it('matches the published schema and build version exactly', () => {
+    expect(schema).toEqual(exchangeSpec())
+    expect(JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8')).version).toBe(atlasVersion)
+  })
+  it.each(['first', 'demo', 'extend'])(
+    'checks the real %s document with a separate strict 2020-12 validator',
+    (name) => {
+      const value = decode(readFileSync(join(appRoot, 'examples', name + '.atlas.json'), 'utf8'))
+      expect(validate(value)).toBe(true)
+      const { candidate } = planMerge(name === 'extend' ? new Library(example()) : null, 'offline', value)
+      expect(validate(candidate!.data)).toBe(true)
+      expect(new Library(JSON.parse(JSON.stringify(candidate!.data))).data).toEqual(candidate!.data)
+    },
+  )
+  it.each([
+    null,
+    [],
+    {},
+    envelope,
+    { ...envelope, claims: [] },
+    { ...envelope, profile: { name: 'A', timezone: 'UTC' }, version: 2 },
+    { ...envelope, profile: { name: 'A', timezone: 'UTC' }, format: 'other' },
+    { ...envelope, profile: { name: 'A', timezone: 'UTC', secret: 'x' } },
+    { ...envelope, skills: [{ id: 'example', name: 'x', group: 'y', source_path: '/tmp/x' }] },
+    {
+      ...envelope,
+      roles: [
+        { id: 'staff', title: 'Volunteer', employer_id: 'town', ongoing: true, start_date: '2021-02-29' },
+      ],
+    },
+    { ...envelope, positions: [{ id: 'test', title: 'Test', primary: ['OC1', 'OC1'] }] },
+    { ...envelope, positions: [{ id: 'test', title: 'Test', primary: ['oc1'] }] },
+    { ...envelope, profile: { name: 'A\nB', timezone: 'UTC' } },
+    { ...envelope, profile: { name: 'x'.repeat(141), timezone: 'UTC' } },
+  ])('rejects bad shapes in both consumers, case %#', (value) => {
+    expect(validate(value)).toBe(false)
+    expect(() => parseExchange(value)).toThrow()
+  })
+  it.each(['path', 'workspace', 'workspaceId', 'approvals', 'editions', 'source_revision', 'directory'])(
+    'refuses operational field %s',
+    (key) => {
+      const d = { ...sample(), [key]: [] }
+      expect(validate(d)).toBe(false)
+      expect(() => new Library(d)).toThrow('Career Atlas JSON v1')
+    },
+  )
+  it('explicitly separates semantic validation from JSON Schema', () => {
+    const value = {
+      ...envelope,
+      roles: [{ id: 'clerk', title: 'Clerk', employer_id: 'missing', ongoing: true }],
     }
+    expect(validate(value)).toBe(true)
+    expect(() => planMerge(new Library(example()), 'test', value)).toThrow('僱主不存在')
   })
-  it('documents each supported record type and the public bundle contract', () => {
-    const spec = standard()
-    const kinds = Object.values(spec.folders).flat()
-    expect(kinds.length).toBe(new Set(kinds).size)
-    for (const kind of kinds) expect(guide).toContain('`' + kind + '`')
-    const sample = JSON.parse(guide.split('```json\n')[1].split('\n```')[0])
-    expect(sample.version).toBe(1)
-    expect(Object.keys(sample.projects[0])).toEqual(['slug', 'title', 'description', 'featured', 'body'])
+  it('detects repeated names even with different escape encodings and nested arrays', () => {
+    expect(() => decode('{"format":"a","for\\u006dat":"b"}')).toThrow('重複欄位')
+    expect(() => decode('{"list":[{"id":1, "id":2}]}')).toThrow('重複欄位')
+    expect(() => decode('{"__proto__":{}}')).toThrow('不支援')
+    expect(decode(JSON.stringify({ quote: '"}: {', array: [{ id: '1' }, { id: '2' }] }))).toEqual({
+      quote: '"}: {',
+      array: [{ id: '1' }, { id: '2' }],
+    })
+    expect(() => decode('---\nname: Test\n---')).toThrow('JSON')
+    expect(() => decode('界'.repeat(Math.ceil(maxExchangeBytes / 3)))).toThrow('8 MiB')
   })
-  it('uses the documented measured result only with the exact reviewed wording', () => {
-    const { dir, read, write, edit } = fixture()
-    const evidence = guide.split('<a id="evidence"></a>')[1].split('```yaml\n')[1].split('\n```')[0]
-    const source = '03-projects/north/ls-title-search.md'
-    const path = '06-evidence/ls-search-performance.md'
-    edit(
-      '00-governance/decisions.md',
-      '`sample-source` | Fictional source |',
-      '`sample-source` | Fictional source |\n| `archive` | Workshop records |',
+  it('a minimal profile supports empty, private, non-technical workspaces', () => {
+    const d = new Library({ ...envelope, profile: { name: '阿晴', timezone: 'Asia/Hong_Kong' } })
+    expect(d.data.profile.languages).toEqual([])
+    expect(d.jobs).toEqual([])
+    expect(d.data.profile.status).toBe('needs-confirmation')
+    expect(() => new Library({ ...envelope, profile: { name: 'A', timezone: 'Invalid/Zone' } })).toThrow(
+      'profile.timezone',
     )
-    edit(
-      source,
-      'Improved title search by batching database reads.',
-      'Raised participation by {{measurement}}.',
-    )
-    write(
-      path,
-      read(path).replace(
-        /subject_id:[\s\S]*?\n---/,
-        evidence.replaceAll('WA1', 'LS6').replace('project-wa', 'project-ls') + '\n---',
-      ),
-    )
-    const result = compose(resumeData(new Library(dir, 'application')), 'resume', 'system-analyst')
-    expect(result.packet.experience[0].projects.flatMap((p) => p.bullets)).toContain(
-      'Raised participation by 18%.',
-    )
-    edit(source, 'Raised participation', 'Raised revenue')
-    expect(() => requireValid(new Library(dir))).toThrow('verified_sentence')
-  })
-  it('keeps local guide links inside the standalone app', () => {
-    for (const path of [
-      'README.md',
-      'docs/standard.md',
-      'docs/development.md',
-      'docs/maintenance.md',
-      'docs/standalone.md',
-    ]) {
-      const guidePath = join(appRoot, path)
-      const source = readFileSync(guidePath, 'utf8')
-      for (const [, link] of source.matchAll(/\]\(([^)]+)\)/g)) {
-        if (link.startsWith('http://127.0.0.1:')) continue
-        const [name, anchor] = link.split('#')
-        const target = name ? resolve(dirname(guidePath), name) : guidePath
-        expect(within(appRoot, target) && existsSync(target), link).toBe(true)
-        if (anchor) expect(readFileSync(target, 'utf8')).toContain('id="' + anchor + '"')
-      }
-    }
   })
 })

@@ -28,14 +28,19 @@ import { Overview, Timeline } from './Overview.tsx'
 import { Projects, Skills, Evidence, Portfolio, Quality } from './Catalog.tsx'
 import { Inspector } from './Inspector.tsx'
 import { Capture, NextStep, positionDraft, type CaptureDraft } from './Capture.tsx'
+import { Welcome, Settings } from './Workspace.tsx'
 import { Builder } from './Builder.tsx'
 import logo from './atlas.svg'
 import './style.css'
 import './builder.css'
+import './workspace.css'
 
 function locationPage(): Page {
   const key = window.location.hash.slice(1)
   return Object.hasOwn(pages, key) ? (key as Page) : 'overview'
+}
+function workspaceLabel(data: Snapshot) {
+  return data.location === 'demo' ? '示範工作區' : '私人工作區'
 }
 function Navigation({
   page,
@@ -73,7 +78,9 @@ function Navigation({
                     <Icon size={18} />
                     {name}
                     {count > 0 && <span>{count}</span>}
-                    {key === 'quality' && data.health.some((c) => !c.ok) && <i className="problem" />}
+                    {key === 'quality' && data.health.some((c) => c.ok === false) && (
+                      <i className="problem" />
+                    )}
                   </button>
                 )
               })}
@@ -85,7 +92,7 @@ function Navigation({
         <div>
           <strong>{data.name}</strong>
           <small>
-            <LockKeyhole size={11} /> 私人工作區
+            <LockKeyhole size={11} /> {workspaceLabel(data)}
           </small>
         </div>
       </div>
@@ -93,6 +100,7 @@ function Navigation({
   )
 }
 function App() {
+  const [setup, setSetup] = useState<string | null>(null)
   const [data, setData] = useState<Snapshot | null>(null)
   // The most recent selection comes first. Drafts stay in this tab's memory only.
   const [drafts, setDrafts] = useState<Choice[]>([])
@@ -102,7 +110,7 @@ function App() {
   const [page, setPage] = useState<Page>(locationPage)
   const [input, setInput] = useState<{ kind: IntakeKind; ids: string[] }>({ kind: 'job', ids: [] })
   const [forms, setForms] = useState<Partial<Record<IntakeKind, CaptureDraft>>>({})
-  const currentVault = useRef('')
+  const currentWorkspace = useRef('')
   const latestRead = useRef(0)
   const [stack, setStack] = useState<Panel[]>([])
   const [busy, setBusy] = useState(true)
@@ -120,11 +128,22 @@ function App() {
     const read = ++latestRead.current
     setBusy(true)
     try {
-      const next = await request<Snapshot>('data')
+      const next = await request<Snapshot | { setup: true; stamp: string }>('data')
       if (latestRead.current !== read) return false
-      const vault = next.vaultKey + '/' + next.vaultTag
-      const switched = currentVault.current !== vault
-      currentVault.current = vault
+      if ('setup' in next) {
+        currentWorkspace.current = ''
+        setSetup(next.stamp)
+        setData(null)
+        setForms({})
+        setDrafts([])
+        setStack([])
+        setError('')
+        return true
+      }
+      setSetup(null)
+      const workspaceId = next.workspaceId
+      const switched = currentWorkspace.current !== workspaceId
+      currentWorkspace.current = workspaceId
       if (switched) {
         setInput({ kind: 'job', ids: [] })
         setForms({})
@@ -140,7 +159,7 @@ function App() {
       if (latestRead.current !== read) return false
       setError(
         e instanceof TypeError
-          ? '未能連接本機服務，請確認 npm start 仍在運行。'
+          ? '未能連接本機服務，請確認 Career Atlas 仍在運行。'
           : e instanceof Error
             ? e.message
             : '讀取失敗',
@@ -185,13 +204,24 @@ function App() {
     }
   }, [inspect])
   useEffect(() => {
-    document.title = pages[page].name + ' · Career Atlas'
-  }, [page])
+    document.title = (setup ? '開始使用' : pages[page].name) + ' · Career Atlas'
+  }, [page, setup])
+  if (setup && !error)
+    return (
+      <Welcome
+        stamp={setup}
+        refresh={async () => {
+          const ok = await reload()
+          if (ok) go('overview')
+          return ok
+        }}
+      />
+    )
   if (!data || !choice || error)
     return (
       <main className="load-state">
         <img alt="" width="44" src={logo} />
-        <h1>{error ? '資料庫需要檢查' : '正在讀取本機經歷庫'}</h1>
+        <h1>{error ? '資料庫需要檢查' : '正在開啟本機工作區'}</h1>
         {error ? (
           <>
             <p role="alert">
@@ -232,7 +262,7 @@ function App() {
       <Capture
         kind={input.kind}
         initial={input.ids}
-        key={input.kind + data.vaultKey + data.vaultTag}
+        key={input.kind + data.workspaceId}
         refresh={reload}
         drafts={forms}
         update={(value) => {
@@ -251,6 +281,7 @@ function App() {
     ),
     portfolio: <Portfolio />,
     quality: <Quality />,
+    settings: <Settings key={data.stamp} />,
   }
   return (
     <AtlasContext.Provider
@@ -275,9 +306,10 @@ function App() {
         inspect,
         toast,
         busy,
+        refresh: reload,
         reload: () => {
           void reload().then((ok) => {
-            if (ok) toast('已從 Markdown 重新載入')
+            if (ok) toast('已從' + workspaceLabel(data) + '重新載入')
           })
         },
       }}
@@ -308,7 +340,7 @@ function App() {
             </button>
             <span className="header-division" />
             <div className="crumb">
-              <span>工作經歷庫</span>
+              <span>{workspaceLabel(data)}</span>
               <ChevronRight size={14} />
               <strong>{pages[page].name}</strong>
             </div>
@@ -323,26 +355,29 @@ function App() {
               <button
                 className="icon"
                 aria-label="重新讀取資料"
-                title="從 Markdown 重新讀取"
+                title={'從' + workspaceLabel(data) + '重新讀取'}
                 disabled={busy}
                 onClick={() =>
                   void reload().then((ok) => {
-                    if (ok) toast('已從 Markdown 重新載入')
+                    if (ok) toast('已從' + workspaceLabel(data) + '重新載入')
                   })
                 }
               >
                 <RefreshCw size={17} className={busy ? 'spin' : ''} />
               </button>
               <span className="header-division" />
-              <button className="local-status" onClick={() => go('quality')}>
+              <button className="local-status" onClick={() => go('settings')}>
                 <Database size={15} />
-                {data.location === 'demo' ? '示範庫 · 不保留' : '經歷庫 · ' + data.vaultTag}
-                <i className={data.health.every((c) => c.ok) ? 'ok' : 'problem'} />
+                {data.location === 'demo' ? '示範庫 · 不保留' : '本機工作區'}
+                <i className={data.health.every((c) => c.ok !== false) ? 'ok' : 'problem'} />
               </button>
             </div>
           </header>
           {data.location === 'demo' && (
-            <div className="demo-bar">示範模式 · 此處只有虛構資料，結束服務後清除變更。</div>
+            <div className="demo-bar">
+              示範模式 · 資料只保留到服務結束。
+              {window.location.search === '?demo' && <a href="/">返回私人工作區</a>}
+            </div>
           )}
           <main className={'main ' + page}>{screens[page]}</main>
         </div>

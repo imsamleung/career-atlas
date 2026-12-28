@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import axe from 'axe-core'
+import { example, withWorkspace } from '../support.ts'
 declare global {
   interface Window {
     axe: typeof axe
@@ -63,6 +64,7 @@ test('各頁、搜尋、詳情和變更提示的自動無障礙檢查', async ({
     'evidence',
     'portfolio',
     'quality',
+    'settings',
     'capture',
     'builder',
   ]) {
@@ -93,4 +95,27 @@ test('各頁、搜尋、詳情和變更提示的自動無障礙檢查', async ({
   await page.locator('#entry-summary').fill('Two\nlines')
   await expect(page.locator('#entry-summary')).toHaveAttribute('aria-invalid', 'true')
   await check(page, 'target with validation errors')
+})
+
+test('首次使用、匯入預覽及編輯個人檔可以鍵盤操作', async ({ page }) => {
+  await withWorkspace(async (url) => {
+    await page.goto(url)
+    await expect(page.getByRole('heading', { name: '建立個人檔' })).toBeVisible()
+    await check(page, 'new workspace')
+    await page.getByRole('button', { name: '從檔案匯入' }).press('Enter')
+    await page.getByLabel('選擇 Atlas JSON 檔案').setInputFiles({
+      name: 'first.atlas.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(example())),
+    })
+    await expect(page.getByRole('heading', { name: '核對匯入內容' })).toBeVisible()
+    await check(page, 'import preview')
+    await page.getByRole('checkbox').press('Space')
+    await page.getByRole('button', { name: '確認匯入 5 項' }).press('Enter')
+    await expect(page.locator('main.overview')).toBeVisible()
+    await page.goto(url + '/#settings')
+    await page.getByRole('button', { name: '編輯個人檔' }).press('Enter')
+    await page.getByRole('button', { name: '新增語言' }).press('Enter')
+    await check(page, 'profile editing')
+  }, null)
 })

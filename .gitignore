@@ -1,4 +1,4 @@
-# The tool stores only its per-install vault selection here.
+# Exclude local settings and build output.
 .local/
 .env
 .env.*
@@ -12,21 +12,14 @@ test-results/
 .DS_Store
 *.swp
 *~
-# A vault and reports belong outside this repository.
-**/career-vault.yml
-**/local-only/
-**/00-governance/
-**/01-profile/
-**/02-employment/
-**/03-projects/
-**/04-skills/
-**/05-education/
-**/06-evidence/
-**/07-positioning/
-**/08-cv/
-**/09-website/
-**/10-templates/
-**/INDEX.md
+releases/
+# Exclude private data and generated documents.
+*.atlas.json
+!examples/demo.atlas.json
+!examples/first.atlas.json
+!examples/extend.atlas.json
+**/backups/
+**/workspace.id
 *.sqlite*
 *.db
 *.db-*
